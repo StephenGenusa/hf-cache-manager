@@ -159,6 +159,14 @@ function closePartial({ repo, groups, chosen }: Resolved): Closure {
       for (const x of L) if (S.has(x.linkPath)) refused.push({ file: x, ...why });
     }
   }
+  for (const g of chosen) {
+    for (const b of g.blobs ?? []) {
+      if (done.has(b.path)) continue;
+      done.add(b.path);
+      if (linksTo.has(b.path)) continue; // fail closed: never doom a linked blob through an orphan group
+      blobs.push({ path: b.path, facts: b.facts });
+    }
+  }
   return {
     repo, whole: false, selectedGroupKeys: chosen.map((g) => g.key),
     links: [...links.values()].sort((a, b) => cmp(a.linkPath, b.linkPath)),
@@ -170,8 +178,9 @@ function closePartial({ repo, groups, chosen }: Resolved): Closure {
 
 /**
  * The closure invariant, checked by planCore on every partial closure: no link outside the selection is doomed, except a
- * cascadable older-revision link whose blob is doomed; and no doomed blob keeps a link. Throws (an internal error,
- * never a PlanError) otherwise. A whole-repo closure dooms everything by definition.
+ * cascadable older-revision link whose blob is doomed; every doomed blob is targeted by a doomed link or belongs to a
+ * selected orphan group; and no doomed blob keeps a link. Throws (an internal error, never a PlanError) otherwise.
+ * A whole-repo closure dooms everything by definition.
  */
 export function checkClosure(c: Closure): void {
   if (c.whole) return;
@@ -179,6 +188,7 @@ export function checkClosure(c: Closure): void {
   const groups = classifyRepo(repo).groups;
   const selected = new Set(c.selectedGroupKeys);
   const S = new Set(groups.filter((g) => selected.has(g.key)).flatMap((g) => g.files.map((x) => x.linkPath)));
+  const selectedOrphanBlobs = new Set(groups.filter((g) => selected.has(g.key)).flatMap((g) => (g.blobs ?? []).map((b) => b.path)));
   const mayGo = cascadable(repo, new Set(groups.flatMap((g) => g.files.map((x) => x.linkPath))));
   const blobOf = new Map<string, string>();
   for (const x of repo.files) {
@@ -187,6 +197,7 @@ export function checkClosure(c: Closure): void {
   }
   const doomedBlobs = new Set(c.blobs.map((b) => b.path));
   const doomedLinks = new Set(c.links.map((x) => x.linkPath));
+  const doomedLinkBlobs = new Set(c.links.flatMap((x) => { const b = blobOf.get(x.linkPath); return b === undefined ? [] : [b]; }));
   for (const x of c.links) {
     if (S.has(x.linkPath)) continue;
     // a link that is not a blob's has no entry, and an undefined path is never a doomed blob
@@ -194,6 +205,9 @@ export function checkClosure(c: Closure): void {
   }
   for (const [link, blob] of blobOf) {
     if (doomedBlobs.has(blob) && !doomedLinks.has(link)) throw new Error(`closure: blob ${blob} would be deleted while ${link} still links it`);
+  }
+  for (const b of doomedBlobs) {
+    if (!doomedLinkBlobs.has(b) && !selectedOrphanBlobs.has(b)) throw new Error(`closure: unlinked blob ${b} is not selected but would be deleted`);
   }
 }
 

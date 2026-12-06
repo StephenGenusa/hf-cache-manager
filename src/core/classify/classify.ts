@@ -1,8 +1,8 @@
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { readTextSync } from '../fsx';
-import type { Group, GroupKind, Repo, RepoKind, RepoView, SnapshotFile } from '../types';
+import type { Group, GroupKind, OrphanBlob, Repo, RepoKind, RepoView, SnapshotFile } from '../types';
 import { diffusionSignal, loraTagged, type DiffusionSignal } from './diffusion-signal';
-import { targetOf } from './target';
+import { isHex40Blob, targetOf } from './target';
 import { ggufStem, isDraft, isGguf, isMmproj, isShard, quantLabel, shardInfo } from './gguf-names';
 
 /** Reads a text file (following links). Returns null on any error or when larger than 1 MiB. */
@@ -142,7 +142,7 @@ export function detectKinds(repo: Repo, readText: ReadText = defaultReadText): R
   return kinds;
 }
 
-const GROUP_ORDER: GroupKind[] = ['quant', 'mmproj', 'draft', 'component', 'root-file', 'weights', 'tokenizer-config', 'other', 'assets', 'superseded'];
+const GROUP_ORDER: GroupKind[] = ['quant', 'mmproj', 'draft', 'component', 'root-file', 'weights', 'tokenizer-config', 'other', 'assets', 'superseded', 'orphaned'];
 const ASSET_EXT = /\.(png|jpg|jpeg|gif|webp|svg|bmp|mp4|webm|mov|mp3|wav|flac|ogg)$/i;
 
 const isAsset = (f: SnapshotFile): boolean => !isGguf(f.relpath) && (/^readme(\.|$)/i.test(baseName(f)) || ASSET_EXT.test(f.relpath));
@@ -219,6 +219,29 @@ function modelIndexComponents(repo: Repo, readText: ReadText): Set<string> | nul
   }
 }
 
+/** Unlinked 64-hex (LFS) and 40-hex (git-sha1) regular blobs directly in `<folder>/blobs`, sorted by path.
+ *  Fails closed ([]): if `snapshots/` itself or an entry directly under it is a symlink (never traversed by the
+ *  scanner), we cannot prove a blob is unlinked. */
+function orphanBlobsOf(repo: Repo): OrphanBlob[] {
+  const snaps = join(repo.folder, 'snapshots');
+  if (repo.otherFiles.some((o) => o.facts.isSymlink && (o.path === snaps || o.path.startsWith(snaps + sep)))) return [];
+  const linked = new Set<string>();
+  for (const f of repo.files) {
+    const t = targetOf(repo, f);
+    if (t.kind === 'blob') linked.add(t.path);
+  }
+  const out: OrphanBlob[] = [];
+  for (const b of Object.values(repo.blobs)) {
+    if (!linked.has(b.path)) out.push({ path: b.path, etag: b.etag, facts: b.facts, size: b.size, dangling: b.dangling });
+  }
+  for (const o of repo.otherFiles) {
+    if (o.facts.isFile && !o.facts.isSymlink && isHex40Blob(repo, o.path) && !linked.has(o.path)) {
+      out.push({ path: o.path, etag: basename(o.path), facts: o.facts, size: o.facts.size, dangling: false });
+    }
+  }
+  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
 /**
  * Assigns every current file to exactly one group: the first matching rule wins.
  * Order: component, model_index, locked subfolder (unreadable index), asset, GGUF, root-file, weights, tokenizer-config, other-by-folder.
@@ -226,8 +249,9 @@ function modelIndexComponents(repo: Repo, readText: ReadText): Set<string> | nul
  * and never when an unreadable model_index.json makes subfolders fail closed.
  * Non-current files (not in currentFiles) whose blob no current file uses go to `superseded`, or, when a ref under
  * refs/ names their snapshot, to an `other` group "Files only in <ref names>".
+ * Blobs no snapshot link names (64-hex LFS and 40-hex git-sha1) go to `orphaned`.
  */
-function buildGroups(repo: Repo, kinds: RepoKind[], readText: ReadText): Group[] {
+function buildGroups(repo: Repo, kinds: RepoKind[], readText: ReadText, orphans: OrphanBlob[]): Group[] {
   const components = modelIndexComponents(repo, readText);
   const rootFileOk = (kinds.includes('diffusers') || kinds.includes('single-file')) &&
     !kinds.some((k) => k === 'transformers' || k === 'adapter' || k === 'component');
@@ -303,6 +327,18 @@ function buildGroups(repo: Repo, kinds: RepoKind[], readText: ReadText): Group[]
   const onlyInRef = repo.refs === null ? [] : older.filter((f) => byCommit.has(f.commit));
   for (const [label, fs] of bucket(onlyInRef.map((f) => [`Files only in ${byCommit.get(f.commit)!.join(', ')}`, f]))) out.push(makeGroup(repo, 'other', label, fs));
   if (superseded.length > 0) out.push(makeGroup(repo, 'superseded', 'superseded (older revision)', superseded));
+  if (orphans.length > 0) {
+    const apparentBytes = orphans.reduce((n, b) => n + (b.dangling ? 0 : b.size), 0);
+    out.push({
+      key: 'orphaned:orphaned blobs (unlinked)',
+      kind: 'orphaned',
+      label: 'orphaned blobs (unlinked)',
+      files: [],
+      blobs: orphans,
+      apparentBytes,
+      locked: false,
+    });
+  }
   return out;
 }
 
@@ -317,6 +353,7 @@ function sortGroups(groups: Group[]): Group[] {
 
 export function classifyRepo(repo: Repo, readText: ReadText = defaultReadText): RepoView {
   const kinds = detectKinds(repo, readText);
+  const orphans = orphanBlobsOf(repo);
   // Every repo blob once (linked, shared or orphaned, LFS or named by a git id; dangling counts 0), plus plain snapshot
   // files once by dev:ino.
   // Partial downloads are counted, not sized.
@@ -334,8 +371,9 @@ export function classifyRepo(repo: Repo, readText: ReadText = defaultReadText): 
     repoId: repo.id,
     type: repo.type,
     kinds,
-    groups: sortGroups(buildGroups(repo, kinds, readText)),
+    groups: sortGroups(buildGroups(repo, kinds, readText, orphans)),
     apparentBytes,
     partialDownloads: repo.incomplete.length,
+    orphanBlobs: orphans.length,
   };
 }

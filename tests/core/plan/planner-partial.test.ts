@@ -496,3 +496,57 @@ describe('planCore: blobs shared across ref-named and older snapshots', () => {
       'x.gguf kept: same content as x.gguf in unselected group superseded (older revision); also in unselected group Files only in dev']);
   });
 });
+
+describe('planCore (partial): orphaned blobs group', () => {
+  it('selecting the orphaned group deletes unlinked 64-hex and 40-hex blobs without touching snapshot links', async () => {
+    const o64 = '1'.repeat(64);
+    const o40 = '2'.repeat(40);
+    const t = await buildTree({
+      repos: [{
+        id: 'o/a',
+        snapshots: { c1: { 'm-Q4_K_M.gguf': f('blob', 'Q4', 4000) } },
+        extra: { [`blobs/${o64}`]: 'a'.repeat(120), [`blobs/${o40}`]: 'b'.repeat(30) },
+      }],
+    });
+    const m = await t.scan();
+    const core = plan(t, m, sel('o/a', ['orphaned:orphaned blobs (unlinked)']));
+    const p64 = join(t.folder('o/a'), 'blobs', o64);
+    const p40 = join(t.folder('o/a'), 'blobs', o40);
+    expect(core.ops.filter((o) => phaseOf(o) === 1)).toEqual([]);
+    expect(core.ops.filter((o) => phaseOf(o) === 2).map((o) => (o.kind === 'unlink' ? [o.path, o.role] : []))).toEqual([
+      [p64, 'repo-blob'],
+      [p40, 'repo-blob'],
+    ]);
+    expect(core.doomedRepoBlobPaths).toEqual([p64, p40]);
+    expect(core.freed.bytes).toBe(150);
+    expect(core.apparentBytes).toBe(150);
+    expect(core.kept).toEqual([
+      { repoId: 'o/a', groupKey: groupKeyFor(m, 'o/a', 'm-Q4_K_M.gguf'), label: expect.any(String), bytes: 4000 },
+    ]);
+    // Unselected orphaned group is reported in kept with its apparent bytes
+    const other = plan(t, m, pick(m, 'o/a', 'm-Q4_K_M.gguf'));
+    expect(other.doomedRepoBlobPaths).not.toContain(p64);
+    expect(other.doomedRepoBlobPaths).not.toContain(p40);
+    expect(other.kept).toContainEqual({
+      repoId: 'o/a', groupKey: 'orphaned:orphaned blobs (unlinked)', label: 'orphaned blobs (unlinked)', bytes: 150,
+    });
+  });
+
+  it('selecting an orphaned group in hold mode emits hold-rename ops for the orphan blobs', async () => {
+    const o64 = '3'.repeat(64);
+    const t = await buildTree({
+      repos: [{
+        id: 'o/a',
+        snapshots: { c1: { 'm-Q4_K_M.gguf': f('blob', 'Q4', 4000) } },
+        extra: { [`blobs/${o64}`]: 'c'.repeat(250) },
+      }],
+    });
+    const m = await t.scan();
+    const core = planCore(m, { repos: [sel('o/a', ['orphaned:orphaned blobs (unlinked)'])] }, {
+      mode: 'hold', hubRoot: m.hubRoot, holdRoot: join(t.root, 'hold'), deletionId: '2026-01-01T00-00-00-000Z-abcdef01', now: 1_000_000,
+    });
+    expect(core.ops).toHaveLength(1);
+    expect(core.ops[0]).toMatchObject({ kind: 'hold-rename', path: join(t.folder('o/a'), 'blobs', o64), role: 'repo-blob' });
+    expect(core.freed.bytes).toBe(250);
+  });
+});

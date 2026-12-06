@@ -61,6 +61,7 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
   const [lmstudio, setLm] = useState(false);
   const [ollama, setOllama] = useState(false);
   const [partial, setPartial] = useState(false);
+  const [orphaned, setOrphaned] = useState(false);
   const [updatesOnly, setUpdatesOnly] = useState(false);
   const check = useUpdateCheck();
   /** `type:repoId` → how many of its files have a newer version on the Hub. */
@@ -76,8 +77,8 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
   const isActive = (r: RepoSummaryDTO) => !heldActive && r.repoId === activeRepoId && r.type === activeType;
 
   const repos = useMemo(
-    () => filterSortRepos((lib?.repos ?? []).filter((r) => !updatesOnly || updates.has(rowKey(r))), { query, sort, kinds, lmstudio, ollama, partial }),
-    [lib, query, sort, kinds, lmstudio, ollama, partial, updatesOnly, updates],
+    () => filterSortRepos((lib?.repos ?? []).filter((r) => !updatesOnly || updates.has(rowKey(r))), { query, sort, kinds, lmstudio, ollama, partial, orphaned }),
+    [lib, query, sort, kinds, lmstudio, ollama, partial, orphaned, updatesOnly, updates],
   );
   const presentKinds = useMemo(() => {
     const seen = new Set<RepoKind>((lib?.repos ?? []).flatMap((r) => r.kinds));
@@ -137,6 +138,7 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
         <Chip on={lmstudio} onClick={() => setLm((v) => !v)}>LM Studio</Chip>
         <Chip on={ollama} onClick={() => setOllama((v) => !v)}>Ollama</Chip>
         <Chip on={partial} onClick={() => setPartial((v) => !v)}>Partial downloads</Chip>
+        <Chip on={orphaned} onClick={() => setOrphaned((v) => !v)}>Orphaned blobs</Chip>
         <Chip on={updatesOnly} onClick={() => setUpdatesOnly((v) => !v)}>Updates</Chip>
       </div>
       <UpdateCheckBar check={check} />
@@ -176,6 +178,9 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
                       {r.usage.lmstudio > 0 && <Badge>LM Studio</Badge>}
                       {r.usage.ollama > 0 && <Badge>Ollama</Badge>}
                       {r.partialDownloads > 0 && <Badge tone="warning">partial</Badge>}
+                      {r.orphanBlobs > 0 && (
+                        <Badge tone="warning" title={`${r.orphanBlobs} unlinked ${r.orphanBlobs === 1 ? 'blob' : 'blobs'}`}>orphaned</Badge>
+                      )}
                       {updates.has(rowKey(r)) && (
                         <Badge data-testid="update-badge" tone="warning" title={`${updates.get(rowKey(r))} ${updates.get(rowKey(r)) === 1 ? 'file has' : 'files have'} a newer version on the Hub`}>update</Badge>
                       )}

@@ -83,6 +83,13 @@ export interface MainWindowOptions {
   rendererUrl: string | null;
   rendererFile: string;
   isPackaged: boolean;
+  /** App version from `app.getVersion()`; shown in the window title as `HF Cache Manager v<version>`. */
+  appVersion?: string;
+}
+
+export function windowTitle(version?: string): string {
+  const v = version?.trim() ?? '';
+  return v === '' ? 'HF Cache Manager' : `HF Cache Manager v${v}`;
 }
 
 export interface WindowDeps {
@@ -98,6 +105,7 @@ export function createMainWindow(opts: MainWindowOptions, deps: WindowDeps = {})
   const Ctor = deps.BrowserWindow ?? electron().BrowserWindow;
   const devUrl = resolveRendererUrl(opts.rendererUrl, opts.isPackaged);
   const win = new Ctor({
+    title: windowTitle(opts.appVersion),
     width: 1100,
     height: 760,
     minWidth: 960,
@@ -106,6 +114,7 @@ export function createMainWindow(opts: MainWindowOptions, deps: WindowDeps = {})
     show: false,
     webPreferences: webPreferencesFor(opts.preloadPath),
   });
+  win.on('page-title-updated', (e) => e.preventDefault());
   const wc = win.webContents;
   const csp = cspFor(devUrl !== null, devUrl === null ? undefined : new URL(devUrl).origin);
   wc.session.webRequest.onHeadersReceived((details, callback) => {

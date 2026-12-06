@@ -270,7 +270,9 @@ describe('deletion properties', () => {
           const repo = byId.get(sel.repoId)!;
           if (sel.whole) continue; // the whole folder is the closure
           const chosen = new Set(sel.groupKeys);
-          const inGroup = new Set(c.groups.get(repo.id)!.filter((g) => chosen.has(g.key)).flatMap((g) => g.files.map((x) => x.linkPath)));
+          const chosenGroups = c.groups.get(repo.id)!.filter((g) => chosen.has(g.key));
+          const inGroup = new Set(chosenGroups.flatMap((g) => g.files.map((x) => x.linkPath)));
+          const chosenOrphans = new Set(chosenGroups.flatMap((g) => (g.blobs ?? []).map((b) => b.path)));
           const removedTargets = new Set<string>();
           for (const file of repo.files) {
             if (!removed.has(file.linkPath)) continue;
@@ -285,8 +287,10 @@ describe('deletion properties', () => {
           // a partial selection never removes the folder, refs/, the main snapshot root or anything outside snapshots/ and blobs/
           for (const p of removed) {
             if (!within(p, repo.folder)) continue;
-            // a removed blobs/* entry is the first-hop blob of a removed link: never an orphan, an .incomplete or a stray file
-            if (dirname(p) === join(repo.folder, 'blobs')) expect(removedTargets.has(p), `partial removed unlinked ${p}`).toBe(true);
+            // a removed blobs/* entry is the first-hop blob of a removed link or a selected orphan blob: never an unselected orphan, an .incomplete or a stray file
+            if (dirname(p) === join(repo.folder, 'blobs')) {
+              expect(removedTargets.has(p) || chosenOrphans.has(p), `partial removed unlinked ${p}`).toBe(true);
+            }
             expect(within(p, join(repo.folder, 'snapshots')) || dirname(p) === join(repo.folder, 'blobs'), `partial removed ${p}`).toBe(true);
             if (repo.mainCommit !== null) expect(p).not.toBe(join(repo.folder, 'snapshots', repo.mainCommit));
             // A removed directory lost at least one file of the closure (an already-empty dir is not in it)
@@ -295,7 +299,10 @@ describe('deletion properties', () => {
             }
           }
           for (const inc of repo.incomplete) expect(removed.has(inc.path), `partial removed ${inc.path}`).toBe(false);
-          for (const e of repo.orphanEtags) expect(removed.has(repo.blobs[e]!.path), `partial removed orphan ${e}`).toBe(false);
+          for (const e of repo.orphanEtags) {
+            const bp = repo.blobs[e]!.path;
+            expect(removed.has(bp), `partial removed unselected orphan ${e}`).toBe(chosenOrphans.has(bp));
+          }
         }
 
         // A locked store payload is never swept: no op names it, and it and its .refs are untouched

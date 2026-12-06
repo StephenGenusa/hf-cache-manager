@@ -7,7 +7,7 @@ import { guardTestEnv, isE2E, realpathNearest } from '../../src/main/env-guard';
 import type { GuardPaths } from '../../src/main/env-guard';
 import type { ReadFs } from '../../src/core/fsx';
 import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron';
-import { createMainWindow, hardenWebContents, resolveRendererUrl, webPreferencesFor } from '../../src/main/window';
+import { createMainWindow, hardenWebContents, resolveRendererUrl, webPreferencesFor, windowTitle } from '../../src/main/window';
 import type { BlockedEvent, WebContentsLike } from '../../src/main/window';
 import { useCanaries } from '../helpers/canary';
 
@@ -124,6 +124,7 @@ function makeFakeWindow() {
     perm: undefined as ((wc: unknown, p: string, cb: (ok: boolean) => void) => void) | undefined,
     check: undefined as (() => boolean) | undefined,
     headers: undefined as ((d: { responseHeaders: Record<string, string[]> }, cb: (r: { responseHeaders: Record<string, string[]> }) => void) => void) | undefined,
+    on: new Map<string, (e: { preventDefault(): void }) => void>(),
     once: new Map<string, () => void>(),
     shown: 0,
     loadedUrl: undefined as string | undefined,
@@ -140,6 +141,7 @@ function makeFakeWindow() {
       },
     };
     constructor(o: Record<string, unknown>) { log.options = o; }
+    on(ev: string, fn: (e: { preventDefault(): void }) => void) { log.on.set(ev, fn); }
     once(ev: string, fn: () => void) { log.once.set(ev, fn); }
     show() { log.shown++; }
     loadURL(u: string) { log.loadedUrl = u; return Promise.resolve(); }
@@ -150,10 +152,20 @@ function makeFakeWindow() {
 
 const winOpts = { preloadPath: '/app/preload/index.cjs', rendererFile: '/app/renderer/index.html' };
 
-test('createMainWindow (packaged): file load, prod CSP header, hidden until ready, size, hardened', () => {
+test('windowTitle includes the version when given, else plain app name', () => {
+  expect(windowTitle('1.2.1')).toBe('HF Cache Manager v1.2.1');
+  expect(windowTitle(' 2.0.0 ')).toBe('HF Cache Manager v2.0.0');
+  expect(windowTitle('')).toBe('HF Cache Manager');
+  expect(windowTitle(undefined)).toBe('HF Cache Manager');
+});
+
+test('createMainWindow (packaged): file load, prod CSP header, hidden until ready, size, title, hardened', () => {
   const f = makeFakeWindow();
-  createMainWindow({ ...winOpts, rendererUrl: 'http://localhost:5173', isPackaged: true }, { BrowserWindow: f.Ctor });
-  expect(f.log.options).toMatchObject({ backgroundColor: '#0f1115', minWidth: 960, minHeight: 600, show: false, webPreferences: webPreferencesFor(winOpts.preloadPath) });
+  createMainWindow({ ...winOpts, rendererUrl: 'http://localhost:5173', isPackaged: true, appVersion: '1.2.1' }, { BrowserWindow: f.Ctor });
+  expect(f.log.options).toMatchObject({ title: 'HF Cache Manager v1.2.1', backgroundColor: '#0f1115', minWidth: 960, minHeight: 600, show: false, webPreferences: webPreferencesFor(winOpts.preloadPath) });
+  const titleEv = { preventDefault: vi.fn() };
+  f.log.on.get('page-title-updated')?.(titleEv);
+  expect(titleEv.preventDefault).toHaveBeenCalledTimes(1);
   expect(f.log.loadedUrl).toBeUndefined();
   expect(f.log.loadedFile).toBe(winOpts.rendererFile);
   let sent: Record<string, string[]> | undefined;

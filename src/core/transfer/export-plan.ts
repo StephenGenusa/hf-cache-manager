@@ -26,6 +26,7 @@ export interface ExportSet { repos: ExportRepo[]; skipped: ExportSkip[] }
 export const SKIP_MISSING = 'its data is missing from the cache';
 export const SKIP_NOT_BLOB = 'it is not a file of the cache (a link that does not lead to a blob)';
 export const SKIP_PATH = 'its path cannot be stored';
+export const SKIP_ORPHANED = 'unlinked blobs cannot be exported';
 
 type Classify = (repo: Repo) => RepoView;
 
@@ -80,6 +81,10 @@ export function exportSet(model: CacheModel, selection: Selection, classify: Cla
       for (const key of sel.groupKeys) {
         const g = groups.find((x) => x.key === key);
         if (g === undefined) return { error: `${sel.repoId} no longer has the group ${key}.` };
+        if (g.kind === 'orphaned') {
+          skipped.push({ repoId: repo.id, path: g.label, reason: SKIP_ORPHANED });
+          continue;
+        }
         chosen.push(...g.files);
       }
     }

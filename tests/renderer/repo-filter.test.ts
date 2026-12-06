@@ -4,7 +4,7 @@ import { LIBRARY } from './fake-api';
 
 beforeEach(() => expect.hasAssertions());
 
-const base: FilterOptions = { query: '', sort: 'size', kinds: [], lmstudio: false, ollama: false, partial: false };
+const base: FilterOptions = { query: '', sort: 'size', kinds: [], lmstudio: false, ollama: false, partial: false, orphaned: false };
 const ids = (o: Partial<FilterOptions>) => filterSortRepos(LIBRARY.repos, { ...base, ...o }).map((r) => r.repoId);
 
 test('query is a case-insensitive substring match on the repo id', () => {
@@ -31,6 +31,8 @@ test('filters combine with AND', () => {
   expect(ids({ lmstudio: true, ollama: true, kinds: ['diffusers'] })).toEqual([]);
   expect(ids({ partial: true })).toEqual(['org/partial']);
   expect(ids({ partial: true, query: 'qwen' })).toEqual([]);
+  const withOrphan = LIBRARY.repos.map((r, i) => (i === 1 ? { ...r, orphanBlobs: 2 } : r));
+  expect(filterSortRepos(withOrphan, { ...base, orphaned: true }).map((r) => r.repoId)).toEqual(['black-forest-labs/FLUX.1-dev']);
 });
 
 test('does not mutate its input and ties break by repo id', () => {

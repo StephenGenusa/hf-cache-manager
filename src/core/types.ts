@@ -75,13 +75,22 @@ export type RepoKind =
   'gguf' | 'diffusers' | 'transformers' | 'adapter' | 'single-file' | 'diffusion' | 'component' | 'dataset' | 'space' | 'unknown';
 
 export type GroupKind =
-  'quant' | 'mmproj' | 'draft' | 'component' | 'weights' | 'tokenizer-config' | 'assets' | 'superseded' | 'root-file' | 'other';
+  'quant' | 'mmproj' | 'draft' | 'component' | 'weights' | 'tokenizer-config' | 'assets' | 'superseded' | 'orphaned' | 'root-file' | 'other';
+
+export interface OrphanBlob {
+  path: string;                         // <hub>/<folder>/blobs/<64hex or 40hex>
+  etag: string;                         // 64-hex (LFS) or 40-hex (git-sha1) name
+  facts: FileFacts;
+  size: number;                         // payload size (follows store link for 64-hex); 0 if dangling
+  dangling: boolean;
+}
 
 export interface Group {
   key: string;                          // stable: `${kind}:${label}`; unique within a repo
   kind: GroupKind;
   label: string;                        // e.g. "UD-Q4_K_XL", "vae/", "mmproj-F16"
-  files: SnapshotFile[];                // current-snapshot files (superseded group: non-current only)
+  files: SnapshotFile[];                // current-snapshot files (superseded group: non-current only; orphaned: empty)
+  blobs?: OrphanBlob[];                 // orphaned group only: unlinked repo blobs (64-hex and 40-hex)
   apparentBytes: number;
   shards?: { present: number; expected: number };
   locked: boolean;                      // true for 'component' groups, and for subfolder groups of a diffusers repo whose model_index.json could not be read
@@ -94,6 +103,7 @@ export interface RepoView {
   groups: Group[];
   apparentBytes: number;                // sum of unique repo-blob payload sizes + plain files
   partialDownloads: number;             // count of .incomplete
+  orphanBlobs: number;                  // count of unlinked repo blobs (64-hex and 40-hex)
 }
 
 // ---------- views ----------

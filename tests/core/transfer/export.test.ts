@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { scanHub } from '../../../src/core/scan/scanner';
 import { openObject, readDrive, transferRoot } from '../../../src/core/transfer/drive-reader';
 import { EXPORT_MARGIN, exportNeeds, runExport, type ExportProgress } from '../../../src/core/transfer/export';
-import { exportSet, nameFor, SKIP_MISSING, type ExportSet } from '../../../src/core/transfer/export-plan';
+import { exportSet, nameFor, SKIP_MISSING, SKIP_ORPHANED, type ExportSet } from '../../../src/core/transfer/export-plan';
 import { partPath } from '../../../src/core/transfer/format';
 import type { Selection } from '../../../src/core/types';
 import { buildRepo, bytes, COMMIT, gitSha1, sha256, tmp, useTempDirs, volume, VOLUMES, type CacheFile } from './_drive';
@@ -87,6 +87,17 @@ describe('exportSet (the scanned cache as files to copy)', () => {
     await buildRepo(hub, 'org/name', FILES, { links: true });
     const set = await setFor(hub);
     expect(set.repos.map((r) => [r.commit, r.ref, r.files.length])).toEqual([[COMMIT, 'main', 3], [old, null, 1]]);
+  });
+
+  it('selecting the orphaned group records it as skipped rather than failing', async () => {
+    const hub = await tmp();
+    const folder = await buildRepo(hub, 'org/name', FILES);
+    await writeFile(join(folder, 'blobs', 'f'.repeat(64)), 'unlinked');
+    const set = await setFor(hub, {
+      repos: [{ repoId: 'org/name', whole: false, groupKeys: ['quant:Q4_K_M', 'orphaned:orphaned blobs (unlinked)'], unlockComponents: false }],
+    });
+    expect(set.repos[0]!.files.map((f) => f.path)).toEqual(['model-Q4_K_M.gguf']);
+    expect(set.skipped).toEqual([{ repoId: 'org/name', path: 'orphaned blobs (unlinked)', reason: SKIP_ORPHANED }]);
   });
 });
 

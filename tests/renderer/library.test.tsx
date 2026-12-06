@@ -17,7 +17,7 @@ const ids = () => screen.getAllByTestId('repo-row').map((r) => r.getAttribute('d
 function manyRepos(n: number): RepoSummaryDTO[] {
   return Array.from({ length: n }, (_, i) => ({
     repoId: `org/model-${String(i).padStart(5, '0')}`, type: 'model' as const, kinds: ['gguf' as const], badge: 'GGUF · 1 quant',
-    apparentBytes: 1_000_000 + i, lastModifiedMs: i, usage: { lmstudio: 0, ollama: 0 }, partialDownloads: 0, ambiguous: false,
+    apparentBytes: 1_000_000 + i, lastModifiedMs: i, usage: { lmstudio: 0, ollama: 0 }, partialDownloads: 0, orphanBlobs: 0, ambiguous: false,
   }));
 }
 
@@ -43,6 +43,17 @@ test('rows show id, kind badge, view badges, partial badge and size', async () =
   expect(p).not.toHaveTextContent('LM Studio');
   const f = screen.getAllByTestId('repo-row').find((r) => r.getAttribute('data-repo-id') === 'black-forest-labs/FLUX.1-dev')!;
   expect(f).not.toHaveTextContent('Ollama');
+});
+
+test('orphaned badge and Orphaned blobs filter chip filter by orphanBlobs', async () => {
+  const user = userEvent.setup();
+  const repos = LIBRARY.repos.map((r) => (r.repoId === 'Qwen/Qwen3-32B' ? { ...r, orphanBlobs: 3 } : r));
+  renderWithProviders(<RepoList activeRepoId={null} onActivate={vi.fn()} />, libApi({ repos }));
+  await screen.findAllByTestId('repo-row');
+  const q32 = screen.getAllByTestId('repo-row').find((r) => r.getAttribute('data-repo-id') === 'Qwen/Qwen3-32B')!;
+  expect(q32).toHaveTextContent('orphaned');
+  await user.click(screen.getByRole('button', { name: 'Orphaned blobs' }));
+  expect(ids()).toEqual(['Qwen/Qwen3-32B']);
 });
 
 test('clicking a row activates it; the active row is marked', async () => {

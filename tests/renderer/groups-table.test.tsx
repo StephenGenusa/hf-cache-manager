@@ -162,6 +162,36 @@ test('a superseded group shows its warning with an icon', async () => {
   expect(within(rowFor('quant:Q8_0')).queryByTestId('group-warning')).toBeNull();
 });
 
+test('an orphaned group expands to show unlinked blobs without an older-revision badge', async () => {
+  const user = userEvent.setup();
+  const d: RepoDetailDTO = {
+    ...QWEN_DETAIL,
+    groups: [
+      ...QWEN_DETAIL.groups,
+      {
+        key: 'orphaned:orphaned blobs (unlinked)',
+        kind: 'orphaned',
+        label: 'orphaned blobs (unlinked)',
+        fileCount: 1,
+        apparentBytes: 512,
+        reclaimableBytes: 512,
+        shards: null,
+        locked: false,
+        usedBy: { lmstudio: [], ollama: [] },
+        files: [{ relpath: 'blobs/abcd…ef', commitShort: '', current: false, bytes: 512, plainFile: true }],
+        warning: null,
+      },
+    ],
+  };
+  renderWithProviders(<RepoDetail repoId={QWEN_DETAIL.repoId} onDeleteWholeRepo={vi.fn()} />, detailApi(d));
+  await screen.findAllByTestId('group-row');
+  await user.click(within(rowFor('orphaned:orphaned blobs (unlinked)')).getByTestId('group-expand'));
+  const filesRow = screen.getByTestId('group-files');
+  expect(filesRow).toHaveTextContent('blobs/abcd…ef');
+  expect(filesRow).toHaveTextContent('unlinked');
+  expect(filesRow).not.toHaveTextContent('older revision');
+});
+
 test('checkbox toggles the selection store', async () => {
   const user = userEvent.setup();
   renderWithProviders(<RepoDetail repoId={QWEN_DETAIL.repoId} onDeleteWholeRepo={vi.fn()} />, detailApi(QWEN_DETAIL));

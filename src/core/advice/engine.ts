@@ -489,7 +489,7 @@ export function advise(input: AdviceInput): RepoAdvice {
   const out = new Map<string, GroupAdvice>();
   const sized: Sized[] = [];
   for (const g of groups) {
-    if (g.locked || g.kind === 'superseded') out.set(g.key, NONE(g.key));
+    if (g.locked || g.kind === 'superseded' || g.kind === 'orphaned') out.set(g.key, NONE(g.key));
     else if (imatrixOnly(g)) {
       out.set(g.key, advice(g.key, 'yellow', 'Only needed to make your own quants', 'An importance matrix is used when quantizing; running the model never needs it.', [`imatrix ${formatBytes(g.bytes)}`]));
     } else if (g.kind === 'mmproj') out.set(g.key, tools.length === 0 ? advice(g.key, null, NO_TOOLS) : mmprojAdvice(g, rec!, mmGroups.length));

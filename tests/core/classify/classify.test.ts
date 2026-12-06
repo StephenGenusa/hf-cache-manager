@@ -591,7 +591,11 @@ describe('superseded and the effective current snapshot', () => {
     const [empty] = (await scanHub(hb2.hub)).repos;
     expect(currentFiles(repo!).map((f) => [f.commit, f.relpath])).toEqual([['c1', 'a.txt']]);
     expect(currentFiles(empty!)).toEqual([]);
-    expect(classifyRepo(empty!)).toMatchObject({ groups: [], apparentBytes: 7 });
+    expect(classifyRepo(empty!)).toMatchObject({
+      apparentBytes: 7,
+      orphanBlobs: 1,
+      groups: [{ key: 'orphaned:orphaned blobs (unlinked)', kind: 'orphaned', label: 'orphaned blobs (unlinked)', files: [], apparentBytes: 7, locked: false }],
+    });
   });
 
   it('every repo file is in exactly one group or is a non-current link to a current blob', async () => {
@@ -628,7 +632,48 @@ describe('RepoView totals', () => {
     const repo = (await scanHub(hb.hub)).repos[0]!;
     expect(repo.orphanEtags).toEqual([e3]);
     const v = classifyRepo(repo);
-    expect(v).toMatchObject({ repoId: 'o/r', type: 'model', apparentBytes: 400 + 800 + 50 + 0 + 10, partialDownloads: 2 });
+    expect(v).toMatchObject({ repoId: 'o/r', type: 'model', apparentBytes: 400 + 800 + 50 + 0 + 10, partialDownloads: 2, orphanBlobs: 1 });
+    const orphan = v.groups.find((g) => g.kind === 'orphaned');
+    expect(orphan).toMatchObject({
+      key: 'orphaned:orphaned blobs (unlinked)',
+      kind: 'orphaned',
+      label: 'orphaned blobs (unlinked)',
+      files: [],
+      apparentBytes: 50,
+      locked: false,
+    });
+    expect(orphan?.blobs?.map((b) => [b.etag, b.size])).toEqual([[e3, 50]]);
+  });
+
+  it('orphaned group includes both 64-hex LFS and 40-hex git-sha1 unlinked blobs, sorted last', async () => {
+    const hb = await hubBuilder();
+    const rb = hb.repo('o/mix');
+    const linked = hex('linked');
+    const orphan64 = hex('orphan64');
+    const orphan40 = 'a'.repeat(40);
+    const linked40 = 'b'.repeat(40);
+    await rb.blob(linked, 100);
+    await rb.blob(orphan64, 70);
+    await writeFile(join(rb.folder, 'blobs', orphan40), 'x'.repeat(25));
+    await writeFile(join(rb.folder, 'blobs', linked40), 'y'.repeat(15));
+    await rb.link('c1', 'model-Q4_K_M.gguf', linked);
+    await rb.link('c1', 'config.json', linked40);
+    await rb.link('c0', 'old.gguf', hex('old'));
+    await rb.blob(hex('old'), 40);
+    await rb.main('c1');
+    const repo = (await scanHub(hb.hub)).repos[0]!;
+    const v = classifyRepo(repo);
+    expect(v.orphanBlobs).toBe(2);
+    expect(v.groups.at(-1)?.kind).toBe('orphaned');
+    expect(v.groups.at(-2)?.kind).toBe('superseded');
+    const orphan = v.groups.at(-1)!;
+    expect(orphan.apparentBytes).toBe(70 + 25);
+    expect(orphan.blobs?.map((b) => [b.etag, b.size])).toEqual([
+      [orphan64, 70],
+      [orphan40, 25],
+    ].sort((a, b) => ((a[0] as string) < (b[0] as string) ? -1 : 1)));
+    // Sum of groups equals repo apparentBytes
+    expect(v.groups.reduce((n, g) => n + g.apparentBytes, 0)).toBe(v.apparentBytes);
   });
 
   it('a RepoView is deterministic for the same Repo', async () => {

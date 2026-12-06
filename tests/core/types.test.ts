@@ -16,7 +16,7 @@ it('unions match the contract', () => {
   expectTypeOf<OpRole>().toEqualTypeOf<'snapshot-link' | 'repo-blob' | 'repo-folder' | 'store-payload' | 'view-link' | 'view-manifest' | 'view-blob' | 'held-item'>();
   expectTypeOf<ExecErrorCode>().toEqualTypeOf<'STALE' | 'EXPIRED' | 'USED' | 'UNKNOWN_PLAN' | 'FINGERPRINT' | 'CONFIRM' | 'CONTAINMENT' | 'LOCKED' | 'ACTIVE_DOWNLOAD' | 'IO' | 'ROLLED_BACK'>();
   expectTypeOf<FreedReason>().toEqualTypeOf<'only-link' | 'hardlink-others-remain' | 'hardlink-all-planned' | 'store-shared' | 'store-unreferenced' | 'store-uncertain' | 'link-only' | 'plain-file' | 'special-file'>();
-  expectTypeOf<GroupKind>().toEqualTypeOf<'quant' | 'mmproj' | 'draft' | 'component' | 'weights' | 'tokenizer-config' | 'assets' | 'superseded' | 'root-file' | 'other'>();
+  expectTypeOf<GroupKind>().toEqualTypeOf<'quant' | 'mmproj' | 'draft' | 'component' | 'weights' | 'tokenizer-config' | 'assets' | 'superseded' | 'orphaned' | 'root-file' | 'other'>();
   expectTypeOf<RepoKind>().toEqualTypeOf<'gguf' | 'diffusers' | 'transformers' | 'adapter' | 'single-file' | 'diffusion' | 'component' | 'dataset' | 'space' | 'unknown'>();
 });
 it('FileFacts and SafeRoots shapes', () => {

@@ -7,7 +7,7 @@ import { SafeFs } from '../../src/core/safe-fs';
 import type { CacheModel, DeletionPlan, Repo, RepoView, UsageIndex } from '../../src/core/types';
 import { createCorePort, type CorePort, type PortRoots } from '../../src/main/core-port';
 import {
-  actionText, badgeFor, displayPath, reasonText, shortHash, SUPERSEDED_WARNING, toEmptyPlanDTO, toPlanDTO, toRepoDetail, toRepoSummary,
+  actionText, badgeFor, displayPath, ORPHANED_WARNING, reasonText, shortHash, SUPERSEDED_WARNING, toEmptyPlanDTO, toPlanDTO, toRepoDetail, toRepoSummary,
   type DtoContext,
 } from '../../src/main/dto';
 import { inProcessScanRunner } from '../../src/main/scan-client';
@@ -72,7 +72,7 @@ test('badges and usage counts for the fixture library', async () => {
 
 test('badgeFor covers every repo kind', () => {
   const v = (kinds: RepoView['kinds'], groups: Array<Partial<RepoView['groups'][number]>> = []): RepoView => ({
-    repoId: 'o/n', type: 'model', kinds, apparentBytes: 0, partialDownloads: 0,
+    repoId: 'o/n', type: 'model', kinds, apparentBytes: 0, partialDownloads: 0, orphanBlobs: 0,
     groups: groups.map((g) => ({ key: 'k', kind: 'other', label: 'l', files: [], apparentBytes: 0, locked: false, ...g })),
   });
   expect(badgeFor(v(['gguf'], [{ kind: 'quant' }, { kind: 'mmproj' }]))).toBe('GGUF · 1 quant');
@@ -158,6 +158,57 @@ test('superseded group warning: incomplete download, or old files missing from t
   // other groups never warn
   expect(toRepoDetail(model, repoOf(model, 'o/missing'), viewOf(views, 'o/missing'), {}).groups
     .filter((x) => x.kind !== 'superseded').every((x) => x.warning === null)).toBe(true);
+});
+
+test('orphaned group DTO: count on summary, shortened blob paths, usage, warning with incomplete downloads', async () => {
+  const fx = await buildFixture({
+    repos: [
+      {
+        id: 'o/clean-orphan',
+        orphans: [{ key: 'orp1', bytes: 320 }],
+        snapshots: [{ files: [{ path: 'm-Q4_K_M.gguf', blob: { key: 'q4', bytes: 1000 } }] }],
+      },
+      {
+        id: 'o/inc-orphan',
+        orphans: [{ key: 'orp2', bytes: 500 }],
+        incomplete: [{ bytes: 5, mtimeMs: Date.now() - 86_400_000 }],
+        snapshots: [{ files: [{ path: 'm-Q4_K_M.gguf', blob: { key: 'q4b', bytes: 1000 } }] }],
+      },
+    ],
+  });
+  const port = createCorePort({ userDataDir: fx.root, env: fx.env, home: fx.home, offline: true });
+  const { model, views } = await inProcessScanRunner((await port.resolveHub()).hubRoot, () => undefined, new AbortController().signal);
+  const orp1Etag = fx.etag('orp1');
+  const usage: UsageIndex = { [orp1Etag]: { lmstudio: ['o/clean-orphan/orphan.gguf'], ollama: [] } };
+
+  const sumClean = toRepoSummary(repoOf(model, 'o/clean-orphan'), viewOf(views, 'o/clean-orphan'), usage);
+  expect(sumClean.orphanBlobs).toBe(1);
+
+  const detClean = toRepoDetail(model, repoOf(model, 'o/clean-orphan'), viewOf(views, 'o/clean-orphan'), usage);
+  const gClean = detClean.groups.find((x) => x.kind === 'orphaned')!;
+  expect(gClean).toMatchObject({
+    key: 'orphaned:orphaned blobs (unlinked)',
+    kind: 'orphaned',
+    label: 'orphaned blobs (unlinked)',
+    fileCount: 1,
+    apparentBytes: 320,
+    reclaimableBytes: 320,
+    warning: null,
+    usedBy: { lmstudio: ['o/clean-orphan/orphan.gguf'], ollama: [] },
+    files: [{ relpath: `blobs/${shortHash(orp1Etag)}`, commitShort: '', current: false, bytes: 320, plainFile: true }],
+  });
+
+  const detInc = toRepoDetail(model, repoOf(model, 'o/inc-orphan'), viewOf(views, 'o/inc-orphan'), {});
+  const gInc = detInc.groups.find((x) => x.kind === 'orphaned')!;
+  expect(gInc.warning).toBe(ORPHANED_WARNING);
+
+  const loaded = await port.loadConfig();
+  if (!loaded.ok) throw new Error(loaded.error);
+  const r = await port.roots((await port.resolveHub()).hubRoot, loaded.config);
+  const pair = await port.planDeletion(model, {
+    repos: [{ repoId: 'o/inc-orphan', whole: false, groupKeys: [gInc.key], unlockComponents: false }],
+  }, r, loaded.config, Date.now());
+  expect(toPlanDTO(pair.permanent, port.dtoContext(model, r, loaded.config)).warnings).toContain(ORPHANED_WARNING);
 });
 
 test('reason and action copy', () => {

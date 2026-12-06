@@ -180,11 +180,11 @@ export function GroupsTable({ repo, blocked, outdated }: GroupsTableProps) {
                       <td />
                       <td colSpan={5} className="border-b border-border/70 pb-2">
                         <ul className="space-y-0.5 text-xs">
-                          {g.files.map((f) => (
-                            <li key={`${f.commitShort}:${f.relpath}`} className="flex items-center gap-2">
+                          {g.files.map((f, i) => (
+                            <li key={`${f.commitShort}:${f.relpath}:${i}`} className="flex items-center gap-2">
                               <span className="min-w-0 flex-1 truncate font-mono text-foreground">{fileParts(adv, f.relpath)}</span>
-                              <span className="font-mono text-muted-foreground">{f.commitShort}</span>
-                              {!f.current && <Badge tone="warning">older revision</Badge>}
+                              {f.commitShort !== '' && <span className="font-mono text-muted-foreground">{f.commitShort}</span>}
+                              {!f.current && <Badge tone="warning">{g.kind === 'orphaned' ? 'unlinked' : 'older revision'}</Badge>}
                               {outdated?.has(f.relpath) === true && <Badge tone="warning">newer on the Hub</Badge>}
                               <span className="w-20 text-right tabular-nums text-muted-foreground">{formatBytes(f.bytes)}</span>
                             </li>

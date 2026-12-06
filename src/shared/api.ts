@@ -28,7 +28,7 @@ export interface ScanProgressDTO { phase: (typeof SCAN_PHASES)[number]; done: nu
 export interface UsageCountsDTO { lmstudio: number; ollama: number }
 export interface RepoSummaryDTO {
   repoId: string; type: RepoType; kinds: RepoKind[]; badge: string;
-  apparentBytes: number; lastModifiedMs: number; usage: UsageCountsDTO; partialDownloads: number;
+  apparentBytes: number; lastModifiedMs: number; usage: UsageCountsDTO; partialDownloads: number; orphanBlobs: number;
   /** Another repo of a different type has this id; deletion is disabled for it. List keys are `${type}:${repoId}`. */
   ambiguous: boolean;
 }

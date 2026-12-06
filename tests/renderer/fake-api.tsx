@@ -53,7 +53,7 @@ export const QWEN_PAIR: PlanPairDTO = {
 
 const repo = (repoId: string, kinds: RepoSummaryDTO['kinds'], badge: string, bytes: number, mod: number, over: Partial<RepoSummaryDTO> = {}): RepoSummaryDTO => ({
   repoId, type: 'model', kinds, badge, apparentBytes: bytes, lastModifiedMs: mod, usage: { lmstudio: 0, ollama: 0 },
-  partialDownloads: 0, ambiguous: false, ...over,
+  partialDownloads: 0, orphanBlobs: 0, ambiguous: false, ...over,
 });
 
 export const LIBRARY: LibraryDTO = {

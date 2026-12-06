@@ -32,6 +32,9 @@ export interface DtoContext {
 /** The warning on a superseded group. */
 export const SUPERSEDED_WARNING =
   'An update may be in progress or incomplete: some of these files are the only copy of files missing from the current revision.';
+/** The warning on an orphaned-blobs group when the repo also has incomplete downloads. */
+export const ORPHANED_WARNING =
+  'A download may be incomplete or interrupted: some of these unlinked blobs could be reused if the download is resumed.';
 
 export const shortHash = (h: string): string => h.slice(0, 4) + '…' + h.slice(-2);
 
@@ -73,7 +76,7 @@ export function toRepoSummary(repo: Repo, view: RepoView, usage: UsageIndex, amb
     repoId: repo.id, type: repo.type, kinds: [...view.kinds], badge: badgeFor(view), apparentBytes: view.apparentBytes,
     lastModifiedMs: maxOr([...repo.files.map((f) => f.facts.mtimeMs), ...Object.values(repo.blobs).map((b) => b.facts.mtimeMs)],
       repo.folderFacts.mtimeMs),
-    usage: { lmstudio: u.lmstudio.length, ollama: u.ollama.length }, partialDownloads: view.partialDownloads, ambiguous,
+    usage: { lmstudio: u.lmstudio.length, ollama: u.ollama.length }, partialDownloads: view.partialDownloads, orphanBlobs: view.orphanBlobs, ambiguous,
   };
 }
 
@@ -85,6 +88,10 @@ function supersededWarning(repo: Repo): string | null {
   const current = new Set(currentFiles(repo).map((f) => f.relpath));
   const missing = repo.files.some((f) => !f.isCurrent && !current.has(f.relpath));
   return repo.incomplete.length > 0 || missing ? SUPERSEDED_WARNING : null;
+}
+
+function orphanedWarning(repo: Repo): string | null {
+  return repo.incomplete.length > 0 ? ORPHANED_WARNING : null;
 }
 
 /**
@@ -104,15 +111,24 @@ function reclaimable(model: CacheModel, repo: Repo, g: Group, now: number): numb
 }
 
 function toGroup(model: CacheModel, repo: Repo, g: Group, usage: UsageIndex, now: number): GroupDTO {
-  return {
-    key: g.key, kind: g.kind, label: g.label, fileCount: g.files.length, apparentBytes: g.apparentBytes,
-    reclaimableBytes: reclaimable(model, repo, g, now), shards: g.shards ? { ...g.shards } : null, locked: g.locked,
-    usedBy: usedBy(g.files.flatMap((f) => (f.blobEtag === null ? [] : [f.blobEtag])), usage),
-    files: g.files.map((f) => ({
+  const files = g.blobs !== undefined
+    ? g.blobs.map((b) => ({
+      relpath: `blobs/${shortHash(b.etag)}`, commitShort: '', current: false, bytes: b.dangling ? 0 : b.size,
+      plainFile: b.facts.isFile && !b.facts.isSymlink,
+    }))
+    : g.files.map((f) => ({
       relpath: f.relpath, commitShort: f.commit.slice(0, 7), current: f.isCurrent, bytes: fileBytes(repo, f),
       plainFile: f.facts.isFile && !f.facts.isSymlink,
-    })),
-    warning: g.kind === 'superseded' ? supersededWarning(repo) : null,
+    }));
+  const etags = g.blobs !== undefined
+    ? g.blobs.map((b) => b.etag)
+    : g.files.flatMap((f) => (f.blobEtag === null ? [] : [f.blobEtag]));
+  return {
+    key: g.key, kind: g.kind, label: g.label, fileCount: files.length, apparentBytes: g.apparentBytes,
+    reclaimableBytes: reclaimable(model, repo, g, now), shards: g.shards ? { ...g.shards } : null, locked: g.locked,
+    usedBy: usedBy(etags, usage),
+    files,
+    warning: g.kind === 'superseded' ? supersededWarning(repo) : g.kind === 'orphaned' ? orphanedWarning(repo) : null,
   };
 }
 
@@ -332,6 +348,15 @@ function supersededSelected(plan: DeletionPlan, model: CacheModel): boolean {
   });
 }
 
+/** The orphaned warning travels into the review when an orphaned group is selected alongside incomplete downloads. */
+function orphanedSelected(plan: DeletionPlan, model: CacheModel): boolean {
+  return (plan.selection?.repos ?? []).some((s) => {
+    if (s.whole || !s.groupKeys.some((k) => k.startsWith('orphaned:'))) return false;
+    const repo = model.repos.find((r) => r.id === s.repoId);
+    return repo !== undefined && orphanedWarning(repo) !== null;
+  });
+}
+
 /**
  * An executor result for the renderer. STALE and FINGERPRINT read as the review-again copy; a restore that worked
  * offers Sync (the view links it removed are not put back); the core's notes travel as they are.
@@ -404,7 +429,11 @@ export function toPlanDTO(plan: DeletionPlan, ctx: DtoContext): PlanDTO {
     viewsUnaffected: ctx.configuredViews.filter((v) => !touched(v)),
     kept: plan.kept.map((k) => ({ ...k })),
     keptFiles: keptFiles(plan, ctx),
-    warnings: [...plan.warnings, ...(supersededSelected(plan, ctx.model) ? [SUPERSEDED_WARNING] : [])],
+    warnings: [
+      ...plan.warnings,
+      ...(supersededSelected(plan, ctx.model) ? [SUPERSEDED_WARNING] : []),
+      ...(orphanedSelected(plan, ctx.model) ? [ORPHANED_WARNING] : []),
+    ],
     confirmPhrase: plan.confirmPhrase,
     holdRootDisplay: plan.mode === 'hold' && plan.holdRoot !== null ? tilde(plan.holdRoot, ctx.home) : null,
   };

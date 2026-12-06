@@ -126,7 +126,8 @@ function keptOf(c: Closure): DeletionPlan['kept'] {
       // Invariant (enforced by checkClosure in planCore): no link outside the selection is doomed, except an
       // older-revision link in no group, so no file of an unselected group is: such a group's link to a blob S
       // targets is a blocker, and plain and other targets are doomed only when selected.
-      out.push({ repoId: c.repo.id, groupKey: g.key, label: g.label, bytes: targetBytes(c.repo, g.files) });
+      const bytes = g.blobs !== undefined ? g.apparentBytes : targetBytes(c.repo, g.files);
+      out.push({ repoId: c.repo.id, groupKey: g.key, label: g.label, bytes });
     }
   }
   return out;

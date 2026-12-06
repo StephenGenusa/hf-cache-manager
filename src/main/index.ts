@@ -48,7 +48,7 @@ void bootstrap({
   harden: hardenElectronWebContents,
   buildServices: (ctx) => createProductionServices({ ...ctx, env: process.env, home: homedir(), platform: process.platform, user: loginName(), openExternal: (url) => shell.openExternal(url) }),
   createWindow: () => createMainWindow({
-    preloadPath: join(here, '../preload/index.cjs'), rendererUrl, isPackaged: app.isPackaged, rendererFile,
+    preloadPath: join(here, '../preload/index.cjs'), rendererUrl, isPackaged: app.isPackaged, rendererFile, appVersion: app.getVersion(),
   }),
   rendererFile,
   rendererUrl,

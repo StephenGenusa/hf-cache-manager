@@ -3,7 +3,7 @@ import type { RepoKind } from '../../core/types';
 
 export type SortKey = 'size' | 'name' | 'modified' | 'kind';
 export interface FilterOptions {
-  query: string; sort: SortKey; kinds: RepoKind[]; lmstudio: boolean; ollama: boolean; partial: boolean;
+  query: string; sort: SortKey; kinds: RepoKind[]; lmstudio: boolean; ollama: boolean; partial: boolean; orphaned: boolean;
 }
 
 /** The order of the `RepoKind` union, used by the "kind" sort. */
@@ -25,7 +25,8 @@ export function filterSortRepos(repos: RepoSummaryDTO[], o: FilterOptions): Repo
     && (o.kinds.length === 0 || r.kinds.some((k) => o.kinds.includes(k)))
     && (!o.lmstudio || r.usage.lmstudio > 0)
     && (!o.ollama || r.usage.ollama > 0)
-    && (!o.partial || r.partialDownloads > 0));
+    && (!o.partial || r.partialDownloads > 0)
+    && (!o.orphaned || r.orphanBlobs > 0));
   const byId = (a: RepoSummaryDTO, b: RepoSummaryDTO) => a.repoId.toLowerCase().localeCompare(b.repoId.toLowerCase());
   const cmp: Record<SortKey, (a: RepoSummaryDTO, b: RepoSummaryDTO) => number> = {
     size: (a, b) => b.apparentBytes - a.apparentBytes,
