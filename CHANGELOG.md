@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 — 2026-12-06
+
+- **Orphaned blobs:** unlinked 64-hex (LFS) and 40-hex (git-sha1) blobs in a repo's `blobs/` folder are now detected
+  and surfaced as an **orphaned** badge in the library list, an **Orphaned blobs** filter chip, and a selectable
+  **orphaned blobs (unlinked)** group inside the repo detail view. Orphaned blobs can be cleaned up safely through
+  Recently Deleted or permanent deletion (with shared-store, view-impact, and incomplete-download checks).
+- **Window title:** shows the current app version (e.g. `HF Cache Manager v1.2.1`).
+
 ## 1.2.0 — 2026-11-20
 
 - **Check for updates:** one click compares every cached repo with its `main` revision on the Hub and gives an
