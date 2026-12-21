@@ -4,7 +4,7 @@ import type { DlState, DownloadItemDTO, ExportDTO } from '../../shared/api';
 import { formatBytes } from '../lib/format';
 import { unwrap, useApi } from '../lib/api';
 import { useAdvice } from '../lib/queries';
-import { shownFiles, useDownloads, type ShownFile } from '../state/downloads';
+import { itemStateSignature, progressKey, shownFile, useDownloads, type ShownFile } from '../state/downloads';
 import { useExports } from '../state/exports';
 import { NameParts } from './NameParts';
 import { Button } from './ui/button';
@@ -21,19 +21,24 @@ function timeLeft(f: ShownFile): string {
   return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min left` : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s left` : `${s} s left`;
 }
 
-function FileLine({ repoId, f }: { repoId: string; f: ShownFile }) {
+function FileLine({ itemId, repoId, file }: { itemId: string; repoId: string; file: DownloadItemDTO['files'][number] }) {
+  const live = useDownloads((s) => s.live[progressKey(itemId, file.path)]);
+  const f = shownFile(file, live);
   const advice = useAdvice(repoId).data;
   const parts = advice?.groups.flatMap((g) => g.files).find((x) => x.relpath === f.path)?.parts;
   const left = timeLeft(f);
   return (
     <li data-testid="download-file" className="py-1 text-xs">
       <div className="break-all font-mono">{parts !== undefined ? <NameParts parts={parts} /> : f.path}</div>
-      <div className="text-muted-foreground">
+      <div className="text-muted-foreground tabular-nums">
         {formatBytes(f.bytes)} / {formatBytes(f.size)}
-        {f.state === 'downloading' && f.bytesPerSec > 0 && <> · {formatBytes(f.bytesPerSec)}/s</>}
-        {left !== '' && <> · {left}</>}
         {' · '}<span data-testid="download-state" className={f.state === 'failed' ? 'text-danger' : undefined}>{STATE_TEXT[f.state]}</span>
       </div>
+      {f.state === 'downloading' && (
+        <div data-testid="download-rate" className="min-h-4 text-muted-foreground tabular-nums">
+          {f.bytesPerSec > 0 ? <>{formatBytes(f.bytesPerSec)}/s{left !== '' && <> · {left}</>}</> : '\u00a0'}
+        </div>
+      )}
       {f.state === 'failed' && f.error !== null && <div data-testid="download-error" className="break-all text-danger">{f.error}</div>}
       {f.state === 'verifying' && f.error !== null && <div data-testid="download-progress-note" className="text-muted-foreground">{f.error}</div>}
       {f.state === 'done' && f.error !== null && <div data-testid="download-note" className="break-all text-muted-foreground">{f.error}</div>}
@@ -43,13 +48,12 @@ function FileLine({ repoId, f }: { repoId: string; f: ShownFile }) {
 
 function ItemBlock({ item }: { item: DownloadItemDTO }) {
   const api = useApi();
-  const live = useDownloads((s) => s.live);
+  const states = useDownloads((s) => itemStateSignature(item, s.live)).split('\0') as DlState[];
   const [confirm, setConfirm] = useState(false);
-  const files = shownFiles(item, live);
-  const unfinished = files.filter((f) => f.state !== 'done');
-  const running = unfinished.some((f) => f.state === 'queued' || f.state === 'downloading' || f.state === 'verifying' || f.state === 'waiting-other');
-  const resumable = unfinished.some((f) => f.state === 'paused' || f.state === 'paused-disk' || f.state === 'failed');
-  const failed = unfinished.some((f) => f.state === 'failed');
+  const unfinished = states.filter((st) => st !== 'done');
+  const running = unfinished.some((st) => st === 'queued' || st === 'downloading' || st === 'verifying' || st === 'waiting-other');
+  const resumable = unfinished.some((st) => st === 'paused' || st === 'paused-disk' || st === 'failed');
+  const failed = unfinished.some((st) => st === 'failed');
 
   const run = async (fn: () => ReturnType<typeof api.downloadPause>): Promise<void> => {
     try { unwrap(await fn()); } catch (e) { toast({ title: e instanceof Error ? e.message : String(e), tone: 'danger' }); }
@@ -84,7 +88,7 @@ function ItemBlock({ item }: { item: DownloadItemDTO }) {
           </div>
         </div>
       )}
-      <ul>{files.map((f) => <FileLine key={f.path} repoId={item.repoId} f={f} />)}</ul>
+      <ul>{item.files.map((f) => <FileLine key={f.path} itemId={item.id} repoId={item.repoId} file={f} />)}</ul>
     </section>
   );
 }
@@ -135,13 +139,13 @@ export function DownloadsDrawer({ onClose }: { onClose(): void }) {
     };
   }, []);
   return (
-    <aside data-testid="downloads-drawer" aria-label="Downloads" className="fixed top-0 right-0 bottom-0 z-40 flex w-[440px] max-w-full flex-col border-l border-border bg-card text-card-foreground shadow-xl">
+    <aside data-testid="downloads-drawer" aria-label="Downloads" className="fixed top-0 right-0 bottom-0 z-40 isolate flex w-[440px] max-w-full flex-col border-l border-border bg-card text-card-foreground shadow-xl will-change-transform [contain:layout_style]">
       <header className="flex items-center border-b border-border px-4 py-3">
         <h2 className="flex-1 text-[15px] font-semibold">Downloads</h2>
         <Button variant="ghost" size="icon" aria-label="Close downloads" onClick={onClose}><X className="h-4 w-4" /></Button>
       </header>
       {disabledReason !== null && <p className="px-4 py-2 text-xs text-warning">{disabledReason}</p>}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div data-testid="downloads-scroll" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] [contain:layout_paint] will-change-transform">
         {exportItems.map((e) => <ExportBlock key={e.id} e={e} />)}
         {items.length === 0 ? <p className="px-4 py-3 text-xs text-muted-foreground">No downloads.</p> : items.map((i) => <ItemBlock key={i.id} item={i} />)}
       </div>

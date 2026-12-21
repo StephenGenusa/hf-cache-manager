@@ -1,9 +1,11 @@
+import { Profiler } from 'react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
+import { DownloadMode } from '../../src/renderer/components/DownloadMode';
 import { useDownloadSelection } from '../../src/renderer/state/download-selection';
-import { useDownloads } from '../../src/renderer/state/downloads';
+import { itemStateSignature, lookupQueueSignature, useDownloads } from '../../src/renderer/state/downloads';
 import { useSelection } from '../../src/renderer/state/selection';
 import type { DlState, DownloadDoneDTO, DownloadItemDTO } from '../../src/shared/api';
 import { HUB_LOOKUP, hubAdvice, makeFakeApi, renderWithProviders } from './fake-api';
@@ -119,6 +121,49 @@ test('Select the best pick ticks the green quant and green mmproj only', async (
   await user.click(btn);
   const ticked = screen.getAllByTestId('dl-row').filter((r) => r.getAttribute('data-checked') === 'true').map((r) => r.getAttribute('data-group-key'));
   expect(ticked.sort()).toEqual(['mmproj:mmproj-F16', 'quant:UD-Q4_K_XL']);
+});
+
+test('Select the best pick never picks a draft group and disables when only mmproj/draft are green (no main quant fits)', async () => {
+  const draftGroup = {
+    key: 'draft:draft', kind: 'draft' as const, label: 'draft', requiresBytes: 800_000_000, complete: true, selectable: true, reason: null,
+    files: [{ path: 'MTP/mtp-Q8_0.gguf', size: 800_000_000, state: 'absent' as const, have: 0 }],
+  };
+  const withDraft = { ...HUB_LOOKUP, groups: [...HUB_LOOKUP.groups, draftGroup] };
+  const advWithDraft = {
+    ...hubAdvice(HUB_LOOKUP, true),
+    groups: [
+      ...hubAdvice(HUB_LOOKUP, true).groups,
+      { key: 'draft:draft', tint: 'green' as const, reason: 'Runs in llama.cpp with --spec-type draft-mtp; adds some memory', explanation: '', facts: [], labelParts: [], files: [] },
+    ],
+  };
+  // With a green quant + green mmproj + green draft: ticks only quant + mmproj (not draft)
+  const user = await openDownload(makeFakeApi({
+    hubLookup: () => Promise.resolve({ ok: true, data: withDraft }),
+    downloadAdvice: () => Promise.resolve({ ok: true, data: advWithDraft }),
+  }));
+  const btn = screen.getByRole('button', { name: 'Select the best pick' });
+  await waitFor(() => expect(btn).toBeEnabled());
+  await user.click(btn);
+  const ticked = screen.getAllByTestId('dl-row').filter((r) => r.getAttribute('data-checked') === 'true').map((r) => r.getAttribute('data-group-key'));
+  expect(ticked.sort()).toEqual(['mmproj:mmproj-F16', 'quant:UD-Q4_K_XL']);
+
+  // When NO main quant is green (even though mmproj and draft are green): Select the best pick is disabled
+  const noGreenQuant = {
+    ...advWithDraft,
+    groups: advWithDraft.groups.map((g) => (g.key.startsWith('quant:') ? { ...g, tint: 'red' as const } : g)),
+  };
+  await user.clear(screen.getByTestId('hub-input'));
+  await user.type(screen.getByTestId('hub-input'), 'unsloth/Qwen3.6-27B-GGUF');
+  // Re-open fresh with no green quant
+  renderWithProviders(<App />, makeFakeApi({
+    hubLookup: () => Promise.resolve({ ok: true, data: withDraft }),
+    downloadAdvice: () => Promise.resolve({ ok: true, data: noGreenQuant }),
+  }));
+  await user.click(screen.getAllByRole('button', { name: 'Download' })[1]!);
+  await user.type(screen.getAllByTestId('hub-input')[1]!, 'unsloth/Qwen3.6-27B-GGUF{Enter}');
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Select the best pick' })).toHaveLength(2));
+  await waitFor(() => expect(screen.queryByText('Reading model shape…')).toBeNull());
+  expect(screen.getAllByRole('button', { name: 'Select the best pick' })[1]!).toBeDisabled();
 });
 
 test('with no green the best pick is disabled with a tooltip', async () => {
@@ -384,4 +429,57 @@ test('the looked-up repo name opens its Hugging Face page on a click, and carrie
   await user.pointer({ keys: '[MouseRight]', target: title });
   await user.click(await screen.findByRole('menuitem', { name: 'Open on Hugging Face' }));
   expect(openRepoPage).toHaveBeenCalledTimes(2);
+});
+
+test('lookupQueueSignature and itemStateSignature stay stable across byte/speed progress ticks and change on state transitions', () => {
+  const dl: DownloadItemDTO = {
+    id: 'dl1', repoId: HUB_LOOKUP.repoId, type: 'model', revision: 'main', commit: HUB_LOOKUP.commit,
+    files: [{ path: 'Qwen3.6-27B-UD-Q4_K_XL.gguf', size: 1000, state: 'downloading', bytes: 0, error: null }],
+  };
+  const tick1 = { 'dl1\nQwen3.6-27B-UD-Q4_K_XL.gguf': { id: 'dl1', path: 'Qwen3.6-27B-UD-Q4_K_XL.gguf', state: 'downloading' as const, bytes: 100, size: 1000, bytesPerSec: 50, error: null } };
+  const tick2 = { 'dl1\nQwen3.6-27B-UD-Q4_K_XL.gguf': { id: 'dl1', path: 'Qwen3.6-27B-UD-Q4_K_XL.gguf', state: 'downloading' as const, bytes: 400, size: 1000, bytesPerSec: 90, error: null } };
+  const done = { 'dl1\nQwen3.6-27B-UD-Q4_K_XL.gguf': { id: 'dl1', path: 'Qwen3.6-27B-UD-Q4_K_XL.gguf', state: 'done' as const, bytes: 1000, size: 1000, bytesPerSec: 0, error: null } };
+  const paused = { 'dl1\nQwen3.6-27B-UD-Q4_K_XL.gguf': { id: 'dl1', path: 'Qwen3.6-27B-UD-Q4_K_XL.gguf', state: 'paused' as const, bytes: 400, size: 1000, bytesPerSec: 0, error: null } };
+
+  expect(lookupQueueSignature(HUB_LOOKUP, [dl], tick1)).toBe(lookupQueueSignature(HUB_LOOKUP, [dl], tick2));
+  expect(lookupQueueSignature(HUB_LOOKUP, [dl], tick2)).not.toBe(lookupQueueSignature(HUB_LOOKUP, [dl], done));
+  expect(lookupQueueSignature(null, [dl], tick1)).toBe('');
+
+  expect(itemStateSignature(dl, tick1)).toBe(itemStateSignature(dl, tick2));
+  expect(itemStateSignature(dl, tick2)).not.toBe(itemStateSignature(dl, paused));
+  expect(itemStateSignature(dl, tick2)).not.toBe(itemStateSignature(dl, done));
+});
+
+test('DownloadMode does not re-render on live byte/speed progress ticks, and re-renders when a file finishes', async () => {
+  const dl: DownloadItemDTO = {
+    id: 'dl1', repoId: HUB_LOOKUP.repoId, type: 'model', revision: 'main', commit: HUB_LOOKUP.commit,
+    files: [{ path: 'Qwen3.6-27B-UD-Q4_K_XL.gguf', size: 1000, state: 'downloading', bytes: 0, error: null }],
+  };
+  useDownloads.getState().setItems([dl], null);
+  const renders = vi.fn();
+  const user = userEvent.setup();
+  try {
+    renderWithProviders(<Profiler id="dl-mode" onRender={renders}><DownloadMode /></Profiler>, makeFakeApi());
+    await user.type(screen.getByTestId('hub-input'), 'unsloth/Qwen3.6-27B-GGUF{Enter}');
+    await waitFor(() => expect(row('quant:UD-Q4_K_XL')).toHaveAttribute('data-tint', 'green'));
+    expect(screen.getByTestId('right-pane').className).toContain('[contain:layout_paint]');
+    renders.mockClear();
+
+    // Repeated byte/speed progress ticks must NOT re-render DownloadMode behind the drawer
+    for (let i = 1; i <= 5; i++) {
+      act(() => useDownloads.getState().applyProgress([{
+        id: 'dl1', path: 'Qwen3.6-27B-UD-Q4_K_XL.gguf', state: 'downloading', bytes: i * 100, size: 1000, bytesPerSec: i * 50, error: null,
+      }]));
+    }
+    expect(renders).not.toHaveBeenCalled();
+
+    // Finishing the file transitions state -> done, so DownloadMode updates the row badge to cached
+    act(() => useDownloads.getState().applyProgress([{
+      id: 'dl1', path: 'Qwen3.6-27B-UD-Q4_K_XL.gguf', state: 'done', bytes: 1000, size: 1000, bytesPerSec: 0, error: null,
+    }]));
+    await waitFor(() => expect(row('quant:UD-Q4_K_XL')).toHaveTextContent('cached'));
+    expect(renders).toHaveBeenCalled();
+  } finally {
+    useDownloads.getState().setItems([], null);
+  }
 });

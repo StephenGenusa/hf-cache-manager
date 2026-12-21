@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isDraft, isGguf, isMmproj, isShard, quantBits, quantLabel, shardInfo } from '../../../src/core/classify/gguf-names';
+import { hasMtpToken, isDraft, isGguf, isMmproj, isShard, quantBits, quantLabel, shardInfo } from '../../../src/core/classify/gguf-names';
 import { useCanaries } from '../../helpers/canary';
 
 useCanaries();
@@ -24,10 +24,19 @@ describe('gguf name predicates', () => {
   });
   it.each([
     ['MTP/Qwen3.6-27B-Q8_0.gguf', true], ['a/MTP/b/x.gguf', true], ['mtp-Qwen3.6-27B-Q4_K_M.gguf', true],
-    ['MTP-x.gguf', true],
-    ['mtp/x.gguf', false], ['Mtp/x.gguf', false],
-    ['x-mtp-Q4.gguf', false], ['MTP.gguf', false],
+    ['MTP-x.gguf', true], ['mtp_x.gguf', true], ['MTP.gguf', true],
+    ['mtp/x.gguf', true], ['Mtp/x.gguf', true], ['MTP-BF16/x.gguf', true],
+    ['draft/model-Q8_0.gguf', true], ['drafts/x.gguf', true], ['drafter/x.gguf', true], ['speculative/x.gguf', true],
+    ['DFlash/x.gguf', true], ['DSpark/x.gguf', true], ['EAGLE3/x.gguf', true],
+    ['Tiny-draft-Q4_0.gguf', true], ['Qwen3-32B-Draft-Q8_0.gguf', true], ['model-drafter-F16.gguf', true],
+    ['Qwen3-Next-DFlash-BF16.gguf', true], ['LFM2.5-DSpark-F16.gguf', true], ['Llama-3.3-EAGLE3-F16.gguf', true],
+    ['Qwen3.6-27B-MTP-Q4_K_M.gguf', false], // mid-name MTP is resolved with repo context in classify.ts
+    ['Qwen3.6-27B-UD-Q4_K_XL.gguf', false],
   ])('isDraft(%s)', (p, w) => expect(isDraft(p)).toBe(w));
+  it.each([
+    ['Qwen3.6-27B-MTP-Q4_K_M.gguf', true], ['Qwen3.6-27B-mtp-BF16.gguf', true], ['model_mtp.gguf', true],
+    ['MTP-x.gguf', true], ['Qwen3.6-27B-Q4_K_M.gguf', false], ['MTP/Qwen3.6-27B-Q8_0.gguf', false],
+  ])('hasMtpToken(%s)', (p, w) => expect(hasMtpToken(p)).toBe(w));
 });
 
 describe('quantBits and quantLabel', () => {

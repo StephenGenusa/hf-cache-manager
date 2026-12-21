@@ -9,6 +9,7 @@ import {
 import type { Knowledge } from '../../shared/knowledge/types';
 import type { DiffusionSignal } from '../classify/diffusion-signal';
 import type { RepoKind } from '../types';
+import { sizeLabel } from '../views/gguf-header';
 import { kvCacheBytes } from './shape';
 import type {
   AdviceGroupInput, AdviceInput, AdviceSettings, GpuKind, GroupAdvice, MachineProfile, RepoAdvice, Tint,
@@ -26,6 +27,8 @@ const HIGH_BPW = 4;
 const DISPLAY_MARGIN = 1e9;
 const APPLE_SHARE = 0.75;              // usable unified memory
 const NATIVE_FP4_CC = 12;
+/** A quant group with under half the parameter count of the repo's main model is a smaller draft or auxiliary file. */
+const SMALL_MODEL_RATIO = 0.5;
 
 const TOOL_NAMES: Record<Tool, string> = {
   'llama.cpp': 'llama.cpp', lmstudio: 'LM Studio', ollama: 'Ollama', vllm: 'vLLM / SGLang', tabbyapi: 'TabbyAPI',
@@ -300,6 +303,24 @@ function mtpAdvice(key: string, tools: Tool[], facts: string[], extra: string): 
     : advice(key, 'yellow', "LM Studio and Ollama don't use MTP yet; harmless but unused", `${MTP_NOTE}.${extra}`, facts);
 }
 
+/** Advice for a `draft` group: non-MTP drafters (DFlash, DSpark, EAGLE) get their own drafter note; MTP gets MTP advice. */
+function draftGroupAdvice(g: AdviceGroupInput, tools: Tool[]): GroupAdvice {
+  const facts = [`draft ${formatBytes(g.bytes)}`];
+  const pathTokens = g.relpaths.flatMap((p) => p.split(/[-_./\s]+/).filter(Boolean));
+  const nonMtp = DRAFTERS.find((d) => d.token !== 'MTP' && pathTokens.some((t) => new RegExp(`^${d.token}\\d*$`, 'i').test(t)));
+  if (nonMtp) {
+    const runs = nonMtp.runsIn.filter((t) => tools.includes(t));
+    return runs.length > 0
+      ? advice(g.key, 'yellow', `${nonMtp.token} drafter for speculative decoding; runs in ${names(runs)}`, nonMtp.note, facts)
+      : advice(g.key, 'red', `${nonMtp.token} drafter for speculative decoding; none of your tools run it`, nonMtp.note, facts);
+  }
+  return mtpAdvice(g.key, tools, facts, ` Adds about ${formatBytes(g.bytes)} to the memory needed when used.`);
+}
+
+const isSmallerModel = (g: AdviceGroupInput, mainParams: number): boolean =>
+  mainParams > 0 && (g.shards === null || g.shards.present >= g.shards.expected)
+  && g.shape !== null && g.shape.paramCount > 0 && g.shape.paramCount < mainParams * SMALL_MODEL_RATIO;
+
 /** Primary kinds that may be language models; diffusers pipelines, adapters, components, datasets and spaces are not. */
 const LM_KINDS: ReadonlySet<RepoKind> = new Set(['gguf', 'transformers', 'single-file', 'unknown']);
 
@@ -476,13 +497,16 @@ export function advise(input: AdviceInput): RepoAdvice {
   const mmGroups = groups.filter((g) => g.kind === 'mmproj' && !g.locked);
   const rec = recommendMmproj(mmGroups);
   const nameTokens = tokens(input.repoId.slice(input.repoId.lastIndexOf('/') + 1).replace(/_/g, ' '));
+  const mainParams = groups.reduce((max, g) =>
+    g.kind === 'quant' && !g.locked && !imatrixOnly(g) && (g.shards === null || g.shards.present >= g.shards.expected)
+    && g.shape !== null && g.shape.paramCount > max ? g.shape.paramCount : max, 0);
   const c: Ctx = {
     input, gpu: prof.gpuBytes, card: cardBytes(machine, settings, prof.gpuKind, prof.ramBytes), ram: prof.ramBytes, gpuKind: prof.gpuKind, display,
     gpuName: machine.gpuName ?? (prof.gpuKind === 'apple' ? 'Apple unified memory' : 'GPU'),
     ctxK: `${settings.context / 1024}K`, kvName: settings.kvType === 'f16' ? 'F16' : 'q8_0',
     mm: rec ? { bytes: rec.bytes, label: rec.label } : null,
     qat: nameTokens.some((t) => QAT_TOKENS.some((q) => q.toLowerCase() === t.toLowerCase())),
-    unread: groups.filter((g) => g.kind === 'quant' && !g.locked && !imatrixOnly(g) && unreadable(g, input.knowledge))
+    unread: groups.filter((g) => g.kind === 'quant' && !g.locked && !imatrixOnly(g) && !isSmallerModel(g, mainParams) && unreadable(g, input.knowledge))
       .map((g) => g.label),
   };
 
@@ -495,8 +519,17 @@ export function advise(input: AdviceInput): RepoAdvice {
     } else if (g.kind === 'mmproj') out.set(g.key, tools.length === 0 ? advice(g.key, null, NO_TOOLS) : mmprojAdvice(g, rec!, mmGroups.length));
     else if (g.kind !== 'quant' && g.kind !== 'draft') out.set(g.key, NONE(g.key));
     else if (tools.length === 0) out.set(g.key, advice(g.key, null, NO_TOOLS));
-    else if (g.kind === 'draft') out.set(g.key, mtpAdvice(g.key, tools, [`draft ${formatBytes(g.bytes)}`], ` Adds about ${formatBytes(g.bytes)} to the memory needed when used.`));
-    else {
+    else if (g.kind === 'draft') out.set(g.key, draftGroupAdvice(g, tools));
+    else if (isSmallerModel(g, mainParams)) {
+      const small = sizeLabel(g.shape!.paramCount);
+      const main = sizeLabel(mainParams);
+      out.set(g.key, advice(
+        g.key, null,
+        `Smaller model (${small} vs ${main}); likely a draft or auxiliary file`,
+        `${g.label} has ${small} parameters while the main model in this repo has ${main}. It is not compared against the main model's quants.`,
+        [`weights ${formatBytes(g.bytes)}`, `${small} parameters (main model ${main})`],
+      ));
+    } else {
       const step = quantStep(g, c);
       if ('done' in step) out.set(g.key, step.done);
       else sized.push(step.sized);

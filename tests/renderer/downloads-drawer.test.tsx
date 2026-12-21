@@ -152,3 +152,44 @@ test('a file that is verifying shows what is being checked, so a long check of t
   expect(within(drawer).getByTestId('download-state')).toHaveTextContent('Verifying');
   expect(within(drawer).getByTestId('download-progress-note')).toHaveTextContent(note);
 });
+
+test('drawer and scroll list isolate compositing/scrollbar layout and keep downloading rate row height stable when speed drops to zero', async () => {
+  let push: (p: DownloadProgressDTO) => void = () => undefined;
+  renderWithProviders(<App />, makeFakeApi({
+    downloads: queue([item({ state: 'downloading' })]),
+    onDownloadProgress: (cb) => { push = cb; return () => undefined; },
+  }));
+  await waitFor(() => expect(screen.getByTestId('downloads-badge')).toBeInTheDocument());
+  const { drawer } = await open();
+
+  // Compositor isolation on the fixed drawer and stable scrollbar gutter + paint containment on the scroll container
+  expect(drawer.className).toContain('isolate');
+  expect(drawer.className).toContain('will-change-transform');
+  expect(drawer.className).toContain('[contain:layout_style]');
+  const scroller = within(drawer).getByTestId('downloads-scroll');
+  expect(scroller.className).toContain('[scrollbar-gutter:stable]');
+  expect(scroller.className).toContain('[contain:layout_paint]');
+  expect(scroller.className).toContain('will-change-transform');
+
+  // Main pane behind the drawer also isolates layout/paint
+  expect(screen.getByTestId('right-pane').className).toContain('[contain:layout_paint]');
+
+  // Downloading row reserves a fixed-height tabular-nums rate line even when bytesPerSec momentarily drops to 0
+  const rate = within(drawer).getByTestId('download-rate');
+  expect(rate.className).toContain('min-h-4');
+  expect(rate.className).toContain('tabular-nums');
+
+  act(() => push({ id: 'dl1', path: 'model-Q4_K_M.gguf', state: 'downloading', bytes: 5_000_000_000, size: 10_000_000_000, bytesPerSec: 100_000_000, error: null }));
+  await waitFor(() => expect(rate).toHaveTextContent('100.0 MB/s'));
+  expect(rate).toHaveTextContent('50 s left');
+
+  // Speed dropping to 0 keeps the rate line mounted (no row-height collapse / scrollbar oscillation)
+  act(() => push({ id: 'dl1', path: 'model-Q4_K_M.gguf', state: 'downloading', bytes: 5_000_000_000, size: 10_000_000_000, bytesPerSec: 0, error: null }));
+  await waitFor(() => expect(rate.textContent?.trim()).toBe(''));
+  expect(within(drawer).getByTestId('download-rate')).toBeInTheDocument();
+
+  // Transitioning to done removes the rate line and swaps Cancel -> Clear
+  act(() => push({ id: 'dl1', path: 'model-Q4_K_M.gguf', state: 'done', bytes: 10_000_000_000, size: 10_000_000_000, bytesPerSec: 0, error: null }));
+  await waitFor(() => expect(within(drawer).queryByTestId('download-rate')).toBeNull());
+  expect(within(drawer).getByRole('button', { name: 'Clear' })).toBeInTheDocument();
+});

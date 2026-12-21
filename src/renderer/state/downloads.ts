@@ -35,11 +35,38 @@ export const useDownloads = create<DownloadsStore>()((set) => ({
 
 /** One file as shown: the newest progress event over the listed state. */
 export interface ShownFile { path: string; size: number; state: DownloadItemDTO['files'][number]['state']; bytes: number; error: string | null; bytesPerSec: number }
+
+export function shownFile(file: DownloadItemDTO['files'][number], p: DownloadProgressDTO | undefined): ShownFile {
+  return p === undefined ? { ...file, bytesPerSec: 0 } : { path: file.path, size: p.size, state: p.state, bytes: p.bytes, error: p.error, bytesPerSec: p.bytesPerSec };
+}
+
 export function shownFiles(item: DownloadItemDTO, live: Record<string, DownloadProgressDTO>): ShownFile[] {
-  return item.files.map((f) => {
-    const p = live[progressKey(item.id, f.path)];
-    return p === undefined ? { ...f, bytesPerSec: 0 } : { path: f.path, size: p.size, state: p.state, bytes: p.bytes, error: p.error, bytesPerSec: p.bytesPerSec };
-  });
+  return item.files.map((f) => shownFile(f, live[progressKey(item.id, f.path)]));
+}
+
+/**
+ * State-only signature for one queue item: stays identical across byte/speed ticks and changes only when a file's
+ * state changes, so ItemBlock controls do not re-render 4 times a second during active downloads.
+ */
+export function itemStateSignature(item: DownloadItemDTO, live: Record<string, DownloadProgressDTO>): string {
+  return item.files.map((f) => live[progressKey(item.id, f.path)]?.state ?? f.state).join('\0');
+}
+
+/**
+ * Compact signature of only the queue facts `withQueue` reads for `lookup` (whether each matching file is done or
+ * unfinished). Stable across byte/speed progress ticks so DownloadMode does not re-render behind the drawer.
+ */
+export function lookupQueueSignature(lookup: HubLookupDTO | null, items: DownloadItemDTO[], live: Record<string, DownloadProgressDTO>): string {
+  if (lookup === null) return '';
+  const parts: string[] = [];
+  for (const i of items) {
+    if (i.repoId !== lookup.repoId || i.type !== lookup.type || i.commit !== lookup.commit) continue;
+    for (const f of i.files) {
+      const state = live[progressKey(i.id, f.path)]?.state ?? f.state;
+      parts.push(`${f.path}\0${state === 'done' ? '1' : '0'}`);
+    }
+  }
+  return parts.join('\n');
 }
 
 /** Files not yet done, across the queue (the top-bar badge). */

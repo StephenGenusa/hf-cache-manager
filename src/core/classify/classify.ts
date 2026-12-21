@@ -3,7 +3,7 @@ import { readTextSync } from '../fsx';
 import type { Group, GroupKind, OrphanBlob, Repo, RepoKind, RepoView, SnapshotFile } from '../types';
 import { diffusionSignal, loraTagged, type DiffusionSignal } from './diffusion-signal';
 import { isHex40Blob, targetOf } from './target';
-import { ggufStem, isDraft, isGguf, isMmproj, isShard, quantLabel, shardInfo } from './gguf-names';
+import { ggufStem, hasMtpToken, isDraft, isGguf, isMmproj, isShard, quantLabel, shardInfo } from './gguf-names';
 
 /** Reads a text file (following links). Returns null on any error or when larger than 1 MiB. */
 export type ReadText = (absPath: string) => string | null;
@@ -298,8 +298,13 @@ function buildGroups(repo: Repo, kinds: RepoKind[], readText: ReadText, orphans:
   }
   const out: Group[] = [...acc.values()].map((e) => ({ ...makeGroup(repo, e.kind, e.label, e.files), locked: e.locked }));
   const mm = gguf.filter((f) => isMmproj(f.relpath));
-  const draft = gguf.filter((f) => !isMmproj(f.relpath) && isDraft(f.relpath));
-  const quants = gguf.filter((f) => !isMmproj(f.relpath) && !isDraft(f.relpath));
+  const nonMm = gguf.filter((f) => !isMmproj(f.relpath));
+  const repoHasMtp = repo.id.slice(repo.id.lastIndexOf('/') + 1).split(/[-_.\s]+/).some((t) => /^mtp$/i.test(t));
+  const hasPlainWeights = nonMm.some((f) => !isDraft(f.relpath) && !hasMtpToken(f.relpath));
+  const isDraftFile = (f: SnapshotFile): boolean =>
+    isDraft(f.relpath) || (hasMtpToken(f.relpath) && (!repoHasMtp || hasPlainWeights));
+  const draft = nonMm.filter(isDraftFile);
+  const quants = nonMm.filter((f) => !isDraftFile(f));
   const quantPaths = quants.map((f) => f.relpath);
   for (const [label, fs] of bucket(quants.map((f) => [quantLabel(f.relpath, quantPaths), f]))) out.push(makeGroup(repo, 'quant', label, fs));
   // mmproj: one group per precision label; if one label covers different files, fall back to relpath labels.

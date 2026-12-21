@@ -165,7 +165,7 @@ export function App() {
             Settings
           </Button>
         </aside>
-        <main data-testid="right-pane" className="min-w-0 flex-1 overflow-auto px-4 py-3.5">
+        <main data-testid="right-pane" className="min-w-0 flex-1 overflow-auto px-4 py-3.5 [contain:layout_paint]">
           {pane === 'held' ? <RecentlyDeletedView onReview={(source, replan) => setReview({ source, replan })} />
             : pane === 'settings' ? <SettingsView section={settingsSection} />
               : activeRepoId === null

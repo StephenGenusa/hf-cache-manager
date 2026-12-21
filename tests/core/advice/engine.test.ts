@@ -382,6 +382,34 @@ describe('MTP and draft groups', () => {
     const e = advise(input([], { repoId: 'org/Llama-EAGLE-3', format: 'safetensors-16' })).repoLine!;
     expect(e).toMatchObject({ tint: 'red', reason: 'EAGLE drafter for speculative decoding; none of your tools run it' });
   });
+  it('non-MTP drafter group (DFlash / DSpark / EAGLE) gets its own drafter advice instead of MTP advice', () => {
+    const df = group('draft', 'draft', 0.9 * GB, ['Qwen3-DFlash-BF16.gguf']);
+    expect(run([df]).draft!).toMatchObject({ tint: 'yellow', reason: 'DFlash drafter for speculative decoding; runs in llama.cpp' });
+    expect(run([df], { tools: ['lmstudio', 'ollama'] }).draft!).toMatchObject({ tint: 'red', reason: 'DFlash drafter for speculative decoding; none of your tools run it' });
+  });
+  it('a much smaller GGUF file in a repo is never recommended over the actual model as the best pick', () => {
+    // 35B main model (Q4_K_M fits at 20 GB / 4.6 bpw, Q8_0 too big at 38 GB) + a 1.2B BF16 draft/auxiliary file (2.4 GB / 16 bpw)
+    const r = run([
+      quant('Q4_K_M', 20 * GB, shape(35e9)),
+      quant('Q8_0', 38 * GB, shape(35e9)),
+      quant('BF16', 2.4 * GB, shape(1.2e9)),
+    ]);
+    expect(r.Q4_K_M!.tint).toBe('green');
+    expect(r.Q4_K_M!.reason).toBe('Best pick: fits with room for 32K context');
+    expect(r.BF16!.tint).toBeNull();
+    expect(r.BF16!.reason).toContain('Smaller model');
+    expect(r.BF16!.reason).toContain('1.2B');
+    expect(r.BF16!.reason).toContain('35.0B');
+  });
+  it('when the main model is too big for the GPU, a much smaller auxiliary GGUF still does not take the green pick', () => {
+    const r = run([
+      quant('Q4_K_M', 42 * GB, shape(70e9)),
+      quant('BF16', 1.2 * GB, shape(0.6e9)),
+    ]);
+    expect(Object.values(r).filter((a) => a.tint === 'green')).toHaveLength(0);
+    expect(r.Q4_K_M!.tint).toBe('red');
+    expect(r.BF16!.tint).toBeNull();
+  });
 });
 
 describe('imatrix files', () => {

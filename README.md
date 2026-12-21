@@ -52,7 +52,7 @@ human terms, and turns "delete the biggest folder and hope" into a reviewed, rev
 
 - **A readable library.** Every cached model, dataset and space by name, with its real on-disk size, its kind (GGUF
   quants, a diffusers pipeline, transformers weights, a single file) and whether LM Studio or Ollama uses it. Search,
-  sort and filter by kind, by tool, or by repos with unfinished downloads.
+  sort and filter by kind, by tool, or by repos with unfinished downloads or orphaned blobs.
 - **Check for updates.** One click asks the Hub which cached repos have a newer version of a file you already hold;
   the result is kept, so you can work through the list and refresh what you want.
 - **Contents in human terms.** A GGUF repo shows its quants, vision projectors and draft models; a pipeline shows its

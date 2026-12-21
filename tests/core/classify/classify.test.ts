@@ -151,6 +151,34 @@ describe('GGUF groups', () => {
   it('draft/MTP files form one draft group', async () =>
     expect(groupsOf(classifyRepo(await scanOne(QWEN, qwenFiles)), 'draft')).toEqual([['draft:draft', 30]]));
 
+  it('root-level -MTP- and drafter files alongside main quants are classified as draft, not quant', async () => {
+    const v = classifyRepo(await scanOne('unsloth/Qwen3.5-35B-A3B-GGUF', {
+      'Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf': 2000,
+      'Qwen3.5-35B-A3B-Q8_0.gguf': 3800,
+      'Qwen3.5-35B-A3B-MTP-BF16.gguf': 120,
+      'Qwen3.5-35B-A3B-DFlash-BF16.gguf': 90,
+      'Qwen3.5-35B-A3B-draft-Q8_0.gguf': 60,
+    }));
+    expect(groupsOf(v, 'quant')).toEqual([['quant:UD-Q4_K_XL', 2000], ['quant:Q8_0', 3800]]);
+    expect(groupsOf(v, 'draft')).toEqual([['draft:draft', 270]]);
+  });
+
+  it('a solo -MTP- file in a non-MTP repo is still classified as draft, while an embedded-MTP repo keeps its main quants', async () => {
+    const solo = classifyRepo(await scanOne('unsloth/Qwen3.5-35B-A3B-GGUF', {
+      'Qwen3.5-35B-A3B-MTP-BF16.gguf': 120,
+    }));
+    expect(groupsOf(solo, 'quant')).toEqual([]);
+    expect(groupsOf(solo, 'draft')).toEqual([['draft:draft', 120]]);
+
+    const embedded = classifyRepo(await scanOne('unsloth/Qwen3.8-35B-A3B-MTP-GGUF', {
+      'Qwen3.8-35B-A3B-MTP-UD-Q4_K_XL.gguf': 2000,
+      'Qwen3.8-35B-A3B-MTP-Q8_0.gguf': 3800,
+      'MTP/Qwen3.8-35B-A3B-MTP-BF16.gguf': 120,
+    }));
+    expect(groupsOf(embedded, 'quant')).toEqual([['quant:UD-Q4_K_XL', 2000], ['quant:Q8_0', 3800]]);
+    expect(groupsOf(embedded, 'draft')).toEqual([['draft:draft', 120]]);
+  });
+
   it('README goes to assets, not to a quant', async () => {
     const v = classifyRepo(await scanOne(QWEN, qwenFiles));
     // '# Qwen3.6' is 9 bytes

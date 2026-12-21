@@ -7,7 +7,7 @@ import { useApi } from '../lib/api';
 import { formatBytes } from '../lib/format';
 import { queryKeys, useRecentLookups } from '../lib/queries';
 import { useDownloadSelection } from '../state/download-selection';
-import { useDownloads, withQueue, type ShownGroup } from '../state/downloads';
+import { lookupQueueSignature, useDownloads, withQueue, type ShownGroup } from '../state/downloads';
 import { AdviceBasis } from './AdviceBasis';
 import { AdviceCell } from './AdviceCell';
 import { DownloadFooter } from './DownloadFooter';
@@ -153,10 +153,17 @@ export function DownloadMode({ initialLookup = null }: { initialLookup?: string 
   }, []);
 
   const adviceOf = (key: string): GroupAdviceDTO | undefined => advice?.groups.find((a) => a.key === key);
-  const items = useDownloads((s) => s.items);
-  const live = useDownloads((s) => s.live);
-  const groups = useMemo(() => (lookup === null ? [] : withQueue(lookup, items, live)), [lookup, items, live]);
-  const bestPick = groups.filter((g) => g.tickable && adviceOf(g.key)?.tint === 'green').map((g) => g.key);
+  const queueSig = useDownloads((s) => lookupQueueSignature(lookup, s.items, s.live));
+  const groups = useMemo(() => {
+    if (lookup === null) return [];
+    const { items, live } = useDownloads.getState();
+    return withQueue(lookup, items, live);
+  }, [lookup, queueSig]);
+  const bestPick = (() => {
+    const green = groups.filter((g) => g.tickable && adviceOf(g.key)?.tint === 'green' && g.kind !== 'draft');
+    if (groups.some((g) => g.kind === 'quant') && !green.some((g) => g.kind === 'quant')) return [];
+    return green.map((g) => g.key);
+  })();
   const wholeRepo = groups.filter((g) => g.tickable).map((g) => g.key);
   const toggleExpand = (key: string): void => setExpanded((cur) => {
     const next = new Set(cur);
@@ -211,7 +218,7 @@ export function DownloadMode({ initialLookup = null }: { initialLookup?: string 
             ))}
           </div>
         </aside>
-        <main data-testid="right-pane" className="min-w-0 flex-1 overflow-auto px-4 py-3.5">
+        <main data-testid="right-pane" className="min-w-0 flex-1 overflow-auto px-4 py-3.5 [contain:layout_paint]">
           {lookupError !== null && <p role="alert" data-testid="lookup-error" className="text-sm text-danger">{lookupError}</p>}
           {lookup === null && lookupError === null && (
             <div data-testid="detail-slot" className="text-muted-foreground">Look up a Hugging Face repo to see what you can download, or load models from a USB drive.</div>

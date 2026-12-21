@@ -26,10 +26,34 @@ export function isShard(relpath: string): boolean {
   return shardInfo(relpath) !== null;
 }
 
+const DRAFT_DIR_TOKEN = /^(?:mtp|drafts?|drafters?|dflash\d*|dspark\d*|eagle\d*|speculative)$/i;
+const DRAFT_FILE_TOKEN = /^(?:draft|drafter|dflash\d*|dspark\d*|eagle\d*)$/i;
+const MTP_TOKEN = /^mtp$/i;
+
+function splitTokens(s: string): string[] {
+  return s.split(/[-_.\s]+/).filter(Boolean);
+}
+
+/** True when `relpath`'s basename carries an `MTP` token (e.g. `Qwen3.5-35B-MTP-BF16.gguf`). */
+export function hasMtpToken(relpath: string): boolean {
+  return splitTokens(ggufStem(relpath)).some((t) => MTP_TOKEN.test(t));
+}
+
+/**
+ * True when `relpath` is unambiguously a separate draft / speculative-decoding GGUF:
+ * - inside a draft / MTP / drafter folder (`MTP/`, `mtp/`, `MTP-BF16/`, `draft/`, `drafter/`, `DFlash/`, `DSpark/`, `EAGLE3/`, ...)
+ * - starts with `mtp-` / `mtp_` / `mtp.` or has exact stem `mtp` (`MTP.gguf`)
+ * - carries an explicit draft/drafter token (`draft`, `drafter`, `dflash`, `dspark`, `eagle`/`eagle2`/`eagle3`) in its filename
+ *
+ * A mid-name `-MTP-` token (e.g. `Qwen3.8-35B-A3B-MTP-Q4_K_M.gguf`) is resolved with repo context in `classify.ts`,
+ * because some repos embed MTP layers inside every main quant.
+ */
 export function isDraft(relpath: string): boolean {
   const parts = relpath.split('/');
-  if (parts.slice(0, -1).includes('MTP')) return true;
-  return baseName(relpath).toLowerCase().startsWith('mtp-');
+  if (parts.slice(0, -1).some((dir) => splitTokens(dir).some((t) => DRAFT_DIR_TOKEN.test(t)))) return true;
+  const tokens = splitTokens(ggufStem(relpath));
+  if (tokens.length > 0 && MTP_TOKEN.test(tokens[0]!)) return true;
+  return tokens.some((t) => DRAFT_FILE_TOKEN.test(t));
 }
 
 /** Basename minus a case-insensitive ".gguf"; otherwise the basename. */
