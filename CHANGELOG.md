@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0 — 2026-12-20
+
+- **Missing model cards & assets:** repos whose current cached revision has no `README*` model card can now be found
+  offline with the **No model card** filter chip in the library.
+- **Bulk and per-repo pull with preview:** activating **No model card** shows a contextual **Pull cards & assets…** bar
+  (and opening a repo without a model card shows **Pull model card & assets…** in the detail view). The preview dialog
+  inspects each repo's currently cached commit on the Hub, lets you toggle between **Model cards and media assets** and
+  **Model cards only (README)** with live file counts and sizes, checks free space, and queues missing files into the
+  Downloads panel directly inside each repo's existing snapshot without moving `refs/main` or re-hashing cached weights.
+
 ## 1.3.0 — 2026-12-20
 
 - **Fix: draft and MTP model identification.** Separate MTP and speculative-decoding drafter GGUFs (case-insensitive
