@@ -2,7 +2,7 @@ import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RepoKind } from '../../core/types';
-import type { RepoSummaryDTO } from '../../shared/api';
+import type { MissingAssetsTarget, RepoSummaryDTO } from '../../shared/api';
 import { hubMissingText, scanErrorText } from '../lib/deletion-block';
 import { formatBytes } from '../lib/format';
 import { useLibrary } from '../lib/queries';
@@ -14,6 +14,7 @@ import { cn } from '../lib/utils';
 import { RepoMenu } from './RepoMenu';
 import { UpdateCheckBar } from './UpdateCheckBar';
 import { Badge } from './ui/badge';
+import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 
@@ -39,6 +40,8 @@ export interface RepoListProps {
   heldActive?: boolean;
   /** Right-click → "Open in Download tab": called with the text to look up on the Hub. */
   onOpenInDownload?(hubInput: string): void;
+  /** Opens the preview dialog to pull missing model cards and assets for the listed repos. */
+  onPullMissingAssets?(targets: MissingAssetsTarget[]): void;
 }
 
 function Chip({ on, onClick, children }: { on: boolean; onClick(): void; children: string }) {
@@ -52,7 +55,7 @@ function Chip({ on, onClick, children }: { on: boolean; onClick(): void; childre
   );
 }
 
-export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = false, onOpenInDownload }: RepoListProps) {
+export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = false, onOpenInDownload, onPullMissingAssets }: RepoListProps) {
   const library = useLibrary();
   const lib = library.data;
   const [query, setQuery] = useState('');
@@ -62,6 +65,7 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
   const [ollama, setOllama] = useState(false);
   const [partial, setPartial] = useState(false);
   const [orphaned, setOrphaned] = useState(false);
+  const [missingCard, setMissingCard] = useState(false);
   const [updatesOnly, setUpdatesOnly] = useState(false);
   const check = useUpdateCheck();
   /** `type:repoId` → how many of its files have a newer version on the Hub. */
@@ -77,8 +81,8 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
   const isActive = (r: RepoSummaryDTO) => !heldActive && r.repoId === activeRepoId && r.type === activeType;
 
   const repos = useMemo(
-    () => filterSortRepos((lib?.repos ?? []).filter((r) => !updatesOnly || updates.has(rowKey(r))), { query, sort, kinds, lmstudio, ollama, partial, orphaned }),
-    [lib, query, sort, kinds, lmstudio, ollama, partial, orphaned, updatesOnly, updates],
+    () => filterSortRepos((lib?.repos ?? []).filter((r) => !updatesOnly || updates.has(rowKey(r))), { query, sort, kinds, lmstudio, ollama, partial, orphaned, missingCard }),
+    [lib, query, sort, kinds, lmstudio, ollama, partial, orphaned, missingCard, updatesOnly, updates],
   );
   const presentKinds = useMemo(() => {
     const seen = new Set<RepoKind>((lib?.repos ?? []).flatMap((r) => r.kinds));
@@ -139,9 +143,27 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
         <Chip on={ollama} onClick={() => setOllama((v) => !v)}>Ollama</Chip>
         <Chip on={partial} onClick={() => setPartial((v) => !v)}>Partial downloads</Chip>
         <Chip on={orphaned} onClick={() => setOrphaned((v) => !v)}>Orphaned blobs</Chip>
+        <Chip on={missingCard} onClick={() => setMissingCard((v) => !v)}>No model card</Chip>
         <Chip on={updatesOnly} onClick={() => setUpdatesOnly((v) => !v)}>Updates</Chip>
       </div>
       <UpdateCheckBar check={check} />
+      {missingCard && (
+        <div data-testid="missing-cards-bar" className="mx-2.5 mb-2 space-y-1 rounded-md border border-border bg-secondary/40 px-2.5 py-2 text-[11px] text-muted-foreground">
+          <div className="flex items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate">{`${repos.length} ${repos.length === 1 ? 'repo' : 'repos'} missing a model card`}</span>
+            {onPullMissingAssets !== undefined && (
+              <Button
+                size="sm"
+                disabled={repos.length === 0 || check.data?.disabledReason != null}
+                onClick={() => onPullMissingAssets(repos.map((r) => ({ repoId: r.repoId, type: r.type })))}
+              >
+                Pull cards &amp; assets…
+              </Button>
+            )}
+          </div>
+          {check.data?.disabledReason != null && <p className="text-warning">{check.data.disabledReason}</p>}
+        </div>
+      )}
 
       {problem !== null && lib !== undefined ? (
         <div role={problem === 'unreadable' ? 'alert' : undefined} data-testid="hub-problem" className="mx-2.5 flex-1 space-y-1 text-[13px] text-warning">

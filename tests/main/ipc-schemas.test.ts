@@ -130,14 +130,21 @@ test('failures carry a message and no args', () => {
 
 test('every invoke method has a schema and a channel', () => {
   expect(Object.keys(ARG_SCHEMAS).sort()).toEqual([...API_METHODS].sort());
-  expect(API_METHODS).toHaveLength(42);
-  expect(new Set(API_METHODS).size).toBe(42);
+  expect(API_METHODS).toHaveLength(44);
+  expect(new Set(API_METHODS).size).toBe(44);
   expect(API_METHODS.slice(16, 20)).toEqual(['advice', 'machineProfile', 'setAdviceSettings', 'redetectMachine']);
   expect(API_METHODS.slice(20, 30)).toEqual([
     'hubLookup', 'downloadAdvice', 'downloadPreview', 'downloadStart', 'downloadPause', 'downloadResume', 'downloadCancel', 'downloads', 'recentLookups',
     'lookupGroups']);
-  expect(API_METHODS.slice(-12)).toEqual(['transferVolumes', 'transferDrive', 'transferOpen', 'exportPreview', 'exportStart', 'exportCancel', 'exports', 'openRepoPage',
-    'updateCheck', 'updateCheckStart', 'updateCheckCancel', 'updateCheckRepo']);
+  expect(API_METHODS.slice(-14)).toEqual(['transferVolumes', 'transferDrive', 'transferOpen', 'exportPreview', 'exportStart', 'exportCancel', 'exports', 'openRepoPage',
+    'updateCheck', 'updateCheckStart', 'updateCheckCancel', 'updateCheckRepo', 'missingAssetsPreview', 'missingAssetsStart']);
+  expect(parseArgs('missingAssetsPreview', [[{ repoId: 'org/name', type: 'model' }]]).ok).toBe(true);
+  expect(parseArgs('missingAssetsPreview', [[]]).ok).toBe(false);
+  expect(parseArgs('missingAssetsPreview', [[{ repoId: '../evil', type: 'model' }]]).ok).toBe(false);
+  expect(parseArgs('missingAssetsPreview', [[{ repoId: 'org/name', type: 'model' }, { repoId: 'org/name', type: 'model' }]]).ok).toBe(false);
+  expect(parseArgs('missingAssetsStart', ['11111111-1111-4111-8111-111111111111', { includeMedia: true }]).ok).toBe(true);
+  expect(parseArgs('missingAssetsStart', ['11111111-1111-4111-8111-111111111111', { includeMedia: 'yes' }]).ok).toBe(false);
+  expect(parseArgs('missingAssetsStart', ['not-a-uuid', { includeMedia: false }]).ok).toBe(false);
   expect(parseArgs('updateCheckRepo', ['org/name', 'model']).ok).toBe(true);
   expect(parseArgs('updateCheckRepo', ['../x', 'model']).ok).toBe(false);
   expect(parseArgs('openRepoPage', ['org/name', 'dataset']).ok).toBe(true);
@@ -244,7 +251,7 @@ describe('type contract', () => {
     expectTypeOf<(typeof API_METHODS)[number]>().toEqualTypeOf<InvokeMethod>();
     expectTypeOf<'CONFIG'>().toExtend<ApiErrorCode>();
     expectTypeOf<SettingsDTO['platform']>().toExtend<string>();
-    expect(API_METHODS).toHaveLength(42); // the assertions above are compile-time; typecheck is the gate
+    expect(API_METHODS).toHaveLength(44); // the assertions above are compile-time; typecheck is the gate
   });
 });
 

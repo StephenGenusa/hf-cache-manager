@@ -29,6 +29,8 @@ export interface UsageCountsDTO { lmstudio: number; ollama: number }
 export interface RepoSummaryDTO {
   repoId: string; type: RepoType; kinds: RepoKind[]; badge: string;
   apparentBytes: number; lastModifiedMs: number; usage: UsageCountsDTO; partialDownloads: number; orphanBlobs: number;
+  /** Whether the current snapshot contains a README* model card. */
+  hasModelCard: boolean;
   /** Another repo of a different type has this id; deletion is disabled for it. List keys are `${type}:${repoId}`. */
   ambiguous: boolean;
 }
@@ -55,7 +57,7 @@ export interface GroupDTO {
 export interface RepoDetailDTO {
   repoId: string; type: RepoType; kinds: RepoKind[]; kindLabel: string;
   revisionShort: string | null; downloadedAtMs: number | null; apparentBytes: number;
-  hasLockedGroups: boolean; groups: GroupDTO[];
+  hasLockedGroups: boolean; hasModelCard: boolean; groups: GroupDTO[];
 }
 export interface SelectionPreviewDTO { groupCount: number; freedBytes: number; viewLinksAffected: number; warnings: string[] }
 
@@ -284,6 +286,17 @@ export interface UpdateCheckDTO {
   progress: UpdateCheckProgressDTO; checkedAt: number | null; disabledReason: string | null; error: string | null; results: UpdateResultDTO[];
 }
 
+export interface MissingAssetsTarget { repoId: string; type: HubRepoType }
+export interface MissingAssetsRepoDTO {
+  repoId: string; type: HubRepoType; status: 'ready' | 'none' | 'failed' | 'skipped';
+  cardFiles: number; cardBytes: number; mediaFiles: number; mediaBytes: number;
+  message: string | null;
+}
+export interface MissingAssetsPreviewDTO {
+  previewId: string; repos: MissingAssetsRepoDTO[]; freeBytes: number; freeMarginBytes: number;
+}
+export interface MissingAssetsStartDTO { queuedRepos: number; queuedFiles: number; ids: string[] }
+
 export interface HfcmApi {
   scan(): Promise<ApiResult<LibraryDTO>>;
   cancelScan(): Promise<ApiResult<null>>;
@@ -351,6 +364,10 @@ export interface HfcmApi {
   updateCheckCancel(): Promise<ApiResult<null>>;
   /** Checks one cached repo against the Hub now (one request) and replaces what was kept about it. NOT_FOUND when it is not cached. */
   updateCheckRepo(repoId: string, type: HubRepoType): Promise<ApiResult<UpdateRepoDTO>>;
+  /** Inspects the Hub at each cached repo's current commit for missing model cards and media assets; nothing is written. */
+  missingAssetsPreview(repos: MissingAssetsTarget[]): Promise<ApiResult<MissingAssetsPreviewDTO>>;
+  /** Queues missing model cards (and optionally media assets) from a preview into the download engine (single use). */
+  missingAssetsStart(previewId: string, opts: { includeMedia: boolean }): Promise<ApiResult<MissingAssetsStartDTO>>;
   onExportProgress(cb: (p: ExportDTO) => void): () => void;
   onUpdateCheckProgress(cb: (p: UpdateCheckProgressDTO) => void): () => void;
 }
@@ -358,7 +375,7 @@ export interface HfcmApi {
 export type EventMethod = 'onScanProgress' | 'onDownloadProgress' | 'onDownloadDone' | 'onExportProgress' | 'onUpdateCheckProgress';
 export type InvokeMethod = Exclude<keyof HfcmApi, EventMethod>;
 
-/** The 42 invoke methods, in declaration order (a literal checked against `InvokeMethod`, never a bare declaration). */
+/** The 44 invoke methods, in declaration order (a literal checked against `InvokeMethod`, never a bare declaration). */
 export const API_METHODS = [
   'scan', 'cancelScan', 'repoDetail', 'previewSelection', 'planDelete', 'executePlan', 'listHeld', 'planRestore',
   'planEmpty', 'setAutoEmptyDays', 'planSync', 'executeSync', 'settings', 'diskInfo', 'startupNotices',
@@ -367,6 +384,7 @@ export const API_METHODS = [
   'lookupGroups',
   'transferVolumes', 'transferDrive', 'transferOpen', 'exportPreview', 'exportStart', 'exportCancel', 'exports',
   'openRepoPage', 'updateCheck', 'updateCheckStart', 'updateCheckCancel', 'updateCheckRepo',
+  'missingAssetsPreview', 'missingAssetsStart',
 ] as const satisfies readonly InvokeMethod[];
 
 export const CHANNELS: Record<InvokeMethod, `hfcm:${InvokeMethod}`> =

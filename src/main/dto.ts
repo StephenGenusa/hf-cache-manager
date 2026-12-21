@@ -76,7 +76,8 @@ export function toRepoSummary(repo: Repo, view: RepoView, usage: UsageIndex, amb
     repoId: repo.id, type: repo.type, kinds: [...view.kinds], badge: badgeFor(view), apparentBytes: view.apparentBytes,
     lastModifiedMs: maxOr([...repo.files.map((f) => f.facts.mtimeMs), ...Object.values(repo.blobs).map((b) => b.facts.mtimeMs)],
       repo.folderFacts.mtimeMs),
-    usage: { lmstudio: u.lmstudio.length, ollama: u.ollama.length }, partialDownloads: view.partialDownloads, orphanBlobs: view.orphanBlobs, ambiguous,
+    usage: { lmstudio: u.lmstudio.length, ollama: u.ollama.length }, partialDownloads: view.partialDownloads, orphanBlobs: view.orphanBlobs,
+    hasModelCard: view.hasModelCard, ambiguous,
   };
 }
 
@@ -144,7 +145,7 @@ export function toRepoDetail(model: CacheModel, repo: Repo, view: RepoView, usag
     repoId: repo.id, type: repo.type, kinds: [...view.kinds], kindLabel: badgeFor(view),
     revisionShort: revision === null ? null : revision.slice(0, 7),
     downloadedAtMs: current.length === 0 ? null : maxOr(current.flatMap((f) => [f.facts.mtimeMs, ...blobMtime(f.blobEtag)]), 0),
-    apparentBytes: view.apparentBytes, hasLockedGroups: groups.some((g) => g.locked), groups,
+    apparentBytes: view.apparentBytes, hasLockedGroups: groups.some((g) => g.locked), hasModelCard: view.hasModelCard, groups,
   };
 }
 

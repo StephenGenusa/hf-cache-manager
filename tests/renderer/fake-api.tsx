@@ -18,7 +18,7 @@ export const group = (key: string, kind: GroupDTO['kind'], label: string, bytes:
 
 export const QWEN_DETAIL: RepoDetailDTO = {
   repoId: 'unsloth/Qwen3.6-27B-GGUF', type: 'model', kinds: ['gguf'], kindLabel: 'GGUF quant collection',
-  revisionShort: 'a3f9c1e', downloadedAtMs: Date.UTC(2026, 8, 2), apparentBytes: 118_400_000_000, hasLockedGroups: false,
+  revisionShort: 'a3f9c1e', downloadedAtMs: Date.UTC(2026, 8, 2), apparentBytes: 118_400_000_000, hasLockedGroups: false, hasModelCard: true,
   groups: [
     group('quant:UD-Q4_K_XL', 'quant', 'UD-Q4_K_XL', 17_600_000_000, { usedBy: { lmstudio: ['Qwen3.6'], ollama: ['qwen3.6'] } }),
     group('quant:Q8_0', 'quant', 'Q8_0', 28_700_000_000, { usedBy: { lmstudio: ['Qwen3.6'], ollama: [] } }),
@@ -31,7 +31,7 @@ export const QWEN_DETAIL: RepoDetailDTO = {
 
 export const FLUX_DETAIL: RepoDetailDTO = {
   repoId: 'black-forest-labs/FLUX.1-dev', type: 'model', kinds: ['diffusers'], kindLabel: 'Diffusers pipeline',
-  revisionShort: 'b1c2d3e', downloadedAtMs: Date.UTC(2026, 7, 14), apparentBytes: 57_900_000_000, hasLockedGroups: true,
+  revisionShort: 'b1c2d3e', downloadedAtMs: Date.UTC(2026, 7, 14), apparentBytes: 57_900_000_000, hasLockedGroups: true, hasModelCard: true,
   groups: [
     group('component:transformer/', 'component', 'transformer/', 23_800_000_000, { locked: true, fileCount: 3 }),
     group('component:vae/', 'component', 'vae/', 170_000_000, { locked: true }),
@@ -53,7 +53,7 @@ export const QWEN_PAIR: PlanPairDTO = {
 
 const repo = (repoId: string, kinds: RepoSummaryDTO['kinds'], badge: string, bytes: number, mod: number, over: Partial<RepoSummaryDTO> = {}): RepoSummaryDTO => ({
   repoId, type: 'model', kinds, badge, apparentBytes: bytes, lastModifiedMs: mod, usage: { lmstudio: 0, ollama: 0 },
-  partialDownloads: 0, orphanBlobs: 0, ambiguous: false, ...over,
+  partialDownloads: 0, orphanBlobs: 0, hasModelCard: true, ambiguous: false, ...over,
 });
 
 export const LIBRARY: LibraryDTO = {
@@ -188,6 +188,11 @@ export function makeFakeApi(over: Partial<HfcmApi> = {}): HfcmApi {
     updateCheckStart: () => Promise.resolve(ok(null)),
     updateCheckCancel: () => Promise.resolve(ok(null)),
     updateCheckRepo: (repoId, type) => Promise.resolve(ok({ repoId, type, status: 'current', commit: null, files: [], message: null, checkedAt: 1_000 })),
+    missingAssetsPreview: (targets) => Promise.resolve(ok({
+      previewId: '33333333-3333-4333-8333-333333333333', freeBytes: 500 * GB, freeMarginBytes: 5 * GB,
+      repos: targets.map((t) => ({ repoId: t.repoId, type: t.type, status: 'none' as const, cardFiles: 0, cardBytes: 0, mediaFiles: 0, mediaBytes: 0, message: null })),
+    })),
+    missingAssetsStart: () => Promise.resolve(ok({ queuedRepos: 0, queuedFiles: 0, ids: [] })),
     onUpdateCheckProgress: () => () => undefined,
     onExportProgress: () => () => undefined,
     ...over,

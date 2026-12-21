@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { classifyRepo, currentFiles, detectKinds, fileBytes, groupBytes, mmprojLabel } from '../../../src/core/classify/classify';
+import { classifyRepo, currentFiles, detectKinds, fileBytes, groupBytes, isAssetFile, isReadme, mmprojLabel } from '../../../src/core/classify/classify';
 import { scanHub } from '../../../src/core/scan/scanner';
 import type { Repo, RepoType } from '../../../src/core/types';
 import { useCanaries } from '../../helpers/canary';
@@ -183,6 +183,27 @@ describe('GGUF groups', () => {
     const v = classifyRepo(await scanOne(QWEN, qwenFiles));
     // '# Qwen3.6' is 9 bytes
     expect(groupsOf(v, 'assets')).toEqual([['assets:model card and assets', 9]]);
+    expect(v.hasModelCard).toBe(true);
+  });
+
+  it('hasModelCard reflects whether the current snapshot holds a README (ignoring images-only, README.gguf and older snapshots)', async () => {
+    expect(isReadme('README.md')).toBe(true);
+    expect(isReadme('docs/readme.txt')).toBe(true);
+    expect(isReadme('README.gguf')).toBe(false);
+    expect(isAssetFile('preview.png')).toBe(true);
+    expect(isAssetFile('README.md')).toBe(true);
+    expect(isAssetFile('m-Q4_K_M.gguf')).toBe(false);
+
+    expect(classifyRepo(await scanOne('o/no-card', { 'm-Q4_K_M.gguf': 10 })).hasModelCard).toBe(false);
+    expect(classifyRepo(await scanOne('o/img-only', { 'm-Q4_K_M.gguf': 10, 'preview.png': 5 })).hasModelCard).toBe(false);
+    expect(classifyRepo(await scanOne('o/readme-gguf', { 'README.gguf': 10 })).hasModelCard).toBe(false);
+    // Superseded-only README does not count as having a model card in the current revision
+    const hb = await hubBuilder();
+    const rb = hb.repo('o/old-readme');
+    await rb.files('c1', { 'm-Q4_K_M.gguf': 10, 'README.md': '# old' });
+    await rb.files('c2', { 'm-Q4_K_M.gguf': 10 });
+    await rb.main('c2');
+    expect(classifyRepo((await scanHub(hb.hub)).repos[0]!).hasModelCard).toBe(false);
   });
 
   it('groups appear in kind order', async () =>

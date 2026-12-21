@@ -76,6 +76,13 @@ export const VOLUME_ID = z.string().regex(/^[0-9a-f]{16}$/);
 export const TRANSFER_REPO_KEY = z.string().max(300)
   .regex(/^(model|dataset|space):[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)?@[0-9a-f]{40}$/);
 export const EXPORT_ID = z.string().uuid();
+export const MISSING_ASSETS_REPOS = z.array(z.strictObject({
+  repoId: REPO_ID,
+  type: z.enum(['model', 'dataset', 'space']),
+})).min(1).max(500).refine(
+  (rs) => new Set(rs.map((r) => `${r.type}:${r.repoId}`)).size === rs.length,
+  'repo repeated',
+);
 
 export const ARG_SCHEMAS = {
   scan: NONE,
@@ -122,6 +129,8 @@ export const ARG_SCHEMAS = {
   updateCheckStart: NONE,
   updateCheckCancel: NONE,
   updateCheckRepo: z.tuple([REPO_ID, z.enum(['model', 'dataset', 'space'])]),
+  missingAssetsPreview: z.tuple([MISSING_ASSETS_REPOS]),
+  missingAssetsStart: z.tuple([PREVIEW_ID, z.strictObject({ includeMedia: z.boolean() })]),
 } as const satisfies Record<InvokeMethod, z.ZodType>;
 
 export function parseArgs<M extends InvokeMethod>(

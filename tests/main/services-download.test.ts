@@ -738,3 +738,87 @@ describe('deletions vs. downloads', () => {
     unwrap(await w.svc.planDelete(tiny));   // the models are not affected
   });
 });
+
+describe('missing model cards and assets', () => {
+  test('preview inspects each repo at its cached commit, separates card vs media assets, and start downloads only the chosen set without moving refs/main', async () => {
+    const MEDIA = enc('PNGDATA123456');
+    const COMMIT_TINY = 'a'.repeat(40);
+    const COMMIT_OTHER = 'b'.repeat(40);
+    const w = await world({
+      before: async (fx) => {
+        // Seed two cached repos without README/assets, pinned to known commits
+        const tinyDir = join(fx.hubRoot, 'models--org--cardless');
+        await mkdir(join(tinyDir, 'blobs'), { recursive: true });
+        await mkdir(join(tinyDir, 'refs'), { recursive: true });
+        await mkdir(join(tinyDir, 'snapshots', COMMIT_TINY), { recursive: true });
+        await writeFile(join(tinyDir, 'refs', 'main'), COMMIT_TINY);
+        await writeFile(join(tinyDir, 'snapshots', COMMIT_TINY, 'm-Q4_K_M.gguf'), Q4);
+
+        const noneDir = join(fx.hubRoot, 'models--org--nocard-on-hub');
+        await mkdir(join(noneDir, 'refs'), { recursive: true });
+        await mkdir(join(noneDir, 'snapshots', COMMIT_OTHER), { recursive: true });
+        await writeFile(join(noneDir, 'refs', 'main'), COMMIT_OTHER);
+        await writeFile(join(noneDir, 'snapshots', COMMIT_OTHER, 'm-Q4_K_M.gguf'), Q4);
+      },
+      repos: [
+        { repoId: 'org/cardless', commit: COMMIT_TINY, lfs: ['m-Q4_K_M.gguf'], files: { 'm-Q4_K_M.gguf': Q4, 'README.md': README, 'assets/demo.png': MEDIA } },
+        { repoId: 'org/nocard-on-hub', commit: COMMIT_OTHER, lfs: ['m-Q4_K_M.gguf'], files: { 'm-Q4_K_M.gguf': Q4 } },
+      ],
+    });
+    const lib = unwrap(await w.svc.scan());
+    expect(lib.repos.find((r) => r.repoId === 'org/cardless')?.hasModelCard).toBe(false);
+
+    const preview = unwrap(await w.svc.missingAssetsPreview([
+      { repoId: 'org/cardless', type: 'model' },
+      { repoId: 'org/nocard-on-hub', type: 'model' },
+    ]));
+    expect(w.hub.requests.some((r) => r.url.includes(`/api/models/org/cardless/revision/${COMMIT_TINY}`))).toBe(true);
+    expect(preview.repos).toEqual([
+      { repoId: 'org/cardless', type: 'model', status: 'ready', cardFiles: 1, cardBytes: README.length, mediaFiles: 1, mediaBytes: MEDIA.length, message: null },
+      { repoId: 'org/nocard-on-hub', type: 'model', status: 'none', cardFiles: 0, cardBytes: 0, mediaFiles: 0, mediaBytes: 0, message: null },
+    ]);
+
+    // Start card-only (includeMedia: false) → downloads only README.md into snapshots/<COMMIT_TINY>/README.md
+    const started = unwrap(await w.svc.missingAssetsStart(preview.previewId, { includeMedia: false }));
+    expect(started.queuedRepos).toBe(1);
+    expect(started.queuedFiles).toBe(1);
+    // Single-use preview
+    expect(errOf(await w.svc.missingAssetsStart(preview.previewId, { includeMedia: false })).code).toBe('USED');
+
+    await w.whenDone(1);
+    const cardPath = join(w.fx.hubRoot, 'models--org--cardless', 'snapshots', COMMIT_TINY, 'README.md');
+    expect(await readFile(cardPath, 'utf8')).toBe('# a model\n');
+    await expect(lstat(join(w.fx.hubRoot, 'models--org--cardless', 'snapshots', COMMIT_TINY, 'assets', 'demo.png'))).rejects.toThrow();
+    expect(await readFile(join(w.fx.hubRoot, 'models--org--cardless', 'refs', 'main'), 'utf8')).toBe(COMMIT_TINY);
+
+    // After rescan, hasModelCard is now true; a fresh preview with includeMedia: true still finds the remaining demo.png
+    const after = unwrap(await w.svc.scan());
+    expect(after.repos.find((r) => r.repoId === 'org/cardless')?.hasModelCard).toBe(true);
+    const preview2 = unwrap(await w.svc.missingAssetsPreview([{ repoId: 'org/cardless', type: 'model' }]));
+    expect(preview2.repos[0]).toMatchObject({ status: 'ready', cardFiles: 0, cardBytes: 0, mediaFiles: 1, mediaBytes: MEDIA.length });
+    const started2 = unwrap(await w.svc.missingAssetsStart(preview2.previewId, { includeMedia: true }));
+    expect(started2.queuedFiles).toBe(1);
+    await w.whenDone(2);
+    expect(await readFile(join(w.fx.hubRoot, 'models--org--cardless', 'snapshots', COMMIT_TINY, 'assets', 'demo.png'), 'utf8')).toBe('PNGDATA123456');
+  });
+
+  test('preview refuses offline mode and start refuses when disk space does not fit', async () => {
+    const COMMIT_TINY = 'a'.repeat(40);
+    const wOff = await world({ env: { HF_HUB_OFFLINE: '1' } });
+    expect(errOf(await wOff.svc.missingAssetsPreview([{ repoId: 'bartowski/tiny-GGUF', type: 'model' }])).code).toBe('OFFLINE');
+
+    const wLow = await world({
+      before: async (fx) => {
+        const dir = join(fx.hubRoot, 'models--org--tight');
+        await mkdir(join(dir, 'refs'), { recursive: true });
+        await mkdir(join(dir, 'snapshots', COMMIT_TINY), { recursive: true });
+        await writeFile(join(dir, 'refs', 'main'), COMMIT_TINY);
+        await writeFile(join(dir, 'snapshots', COMMIT_TINY, 'm-Q4_K_M.gguf'), Q4);
+      },
+      repos: [{ repoId: 'org/tight', commit: COMMIT_TINY, lfs: ['m-Q4_K_M.gguf'], files: { 'm-Q4_K_M.gguf': Q4, 'README.md': README } }],
+    });
+    wLow.free.bytes = FREE_MARGIN; // zero headroom above FREE_MARGIN
+    const p = unwrap(await wLow.svc.missingAssetsPreview([{ repoId: 'org/tight', type: 'model' }]));
+    expect(errOf(await wLow.svc.missingAssetsStart(p.previewId, { includeMedia: false })).code).toBe('INVALID_INPUT');
+  });
+});

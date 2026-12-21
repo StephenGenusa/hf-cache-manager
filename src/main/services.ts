@@ -26,6 +26,7 @@ import type {
   PlanPairDTO, RepoDetailDTO, ScanProgressDTO, SelectionPreviewDTO, SettingsDTO, SettingsViewDTO, JournalNoticeDTO, StartupNoticeDTO,
   SyncPlanDTO, SyncResultDTO, DownloadDoneDTO, DownloadGroupDTO, DownloadPreviewDTO, DownloadProgressDTO, DownloadsDTO, HubLookupDTO, RecentLookupDTO,
   ExportDTO, ExportPreviewDTO, TransferDriveDTO, TransferVolumeDTO, UpdateCheckDTO, UpdateCheckProgressDTO, UpdateRepoDTO,
+  MissingAssetsPreviewDTO, MissingAssetsStartDTO, MissingAssetsTarget,
 } from '../shared/api';
 import { formatBytes } from '../shared/format';
 import { profileDto, repoAdvice, undetectedMachine, type ShapeCache } from './advice-service';
@@ -1351,6 +1352,14 @@ export class AppServices {
 
   updateCheckRepo(repoId: string, type: Repo['type']): Promise<ApiResult<UpdateRepoDTO>> {
     return this.safe(() => this.updates.checkRepo(repoId, type));
+  }
+
+  missingAssetsPreview(repos: MissingAssetsTarget[]): Promise<ApiResult<MissingAssetsPreviewDTO>> {
+    return this.safe(() => this.dl.missingAssetsPreview(repos));
+  }
+
+  missingAssetsStart(previewId: string, opts: { includeMedia: boolean }): Promise<ApiResult<MissingAssetsStartDTO>> {
+    return this.safe(() => this.dl.missingAssetsStart(previewId, opts));
   }
 
   /** Resolves when no update check is running (tests). */

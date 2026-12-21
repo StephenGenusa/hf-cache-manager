@@ -145,7 +145,15 @@ export function detectKinds(repo: Repo, readText: ReadText = defaultReadText): R
 const GROUP_ORDER: GroupKind[] = ['quant', 'mmproj', 'draft', 'component', 'root-file', 'weights', 'tokenizer-config', 'other', 'assets', 'superseded', 'orphaned'];
 const ASSET_EXT = /\.(png|jpg|jpeg|gif|webp|svg|bmp|mp4|webm|mov|mp3|wav|flac|ogg)$/i;
 
-const isAsset = (f: SnapshotFile): boolean => !isGguf(f.relpath) && (/^readme(\.|$)/i.test(baseName(f)) || ASSET_EXT.test(f.relpath));
+const baseNameOf = (relpath: string): string => relpath.slice(relpath.lastIndexOf('/') + 1);
+
+/** True for a model-card README file (e.g. `README.md`, `docs/readme.txt`), never a `.gguf`. */
+export const isReadme = (relpath: string): boolean => !isGguf(relpath) && /^readme(\.|$)/i.test(baseNameOf(relpath));
+
+/** True for a model card or media asset file (what the classifier places in the `assets` group). */
+export const isAssetFile = (relpath: string): boolean => !isGguf(relpath) && (isReadme(relpath) || ASSET_EXT.test(relpath));
+
+const isAsset = (f: SnapshotFile): boolean => isAssetFile(f.relpath);
 
 /**
  * mmproj precision label from the stem's trailing token: BF16, F16, F32 or a Qn/IQn quant, upper-cased
@@ -380,5 +388,6 @@ export function classifyRepo(repo: Repo, readText: ReadText = defaultReadText): 
     apparentBytes,
     partialDownloads: repo.incomplete.length,
     orphanBlobs: orphans.length,
+    hasModelCard: currentFiles(repo).some((f) => isReadme(f.relpath)),
   };
 }

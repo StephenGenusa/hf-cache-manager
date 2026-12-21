@@ -52,7 +52,7 @@ human terms, and turns "delete the biggest folder and hope" into a reviewed, rev
 
 - **A readable library.** Every cached model, dataset and space by name, with its real on-disk size, its kind (GGUF
   quants, a diffusers pipeline, transformers weights, a single file) and whether LM Studio or Ollama uses it. Search,
-  sort and filter by kind, by tool, or by repos with unfinished downloads or orphaned blobs.
+  sort and filter by kind, by tool, or by repos with unfinished downloads, orphaned blobs, or no cached model card.
 - **Check for updates.** One click asks the Hub which cached repos have a newer version of a file you already hold;
   the result is kept, so you can work through the list and refresh what you want.
 - **Contents in human terms.** A GGUF repo shows its quants, vision projectors and draft models; a pipeline shows its
@@ -115,6 +115,11 @@ tab** to refresh it. The findings are saved and survive a restart, and a repo's 
 refreshed. Opening a repo that has the badge checks that one repo again and marks the groups and files with a newer
 version. The full check runs only when you start it, uses your Hugging Face token for gated and private repos, waits
 when the Hub rate-limits, and can be cancelled. Repos pinned to a commit (no `main` in the cache) are not checked.
+
+The **No model card** chip filters to repos whose cached revision has no `README` model card and offers **Pull cards
+& assets…** to preview and download missing model cards (with a toggle for **Model cards only** vs. **Model cards and
+media assets**) straight into each repo's existing cached snapshot. Opening a repo without a model card also offers
+**Pull model card & assets…** for that repo alone.
 
 ### Deleting safely
 

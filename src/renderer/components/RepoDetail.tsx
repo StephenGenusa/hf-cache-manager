@@ -1,7 +1,8 @@
 import { useDeletionBlock } from '../lib/deletion-block';
 import { Loader2 } from 'lucide-react';
+import type { MissingAssetsTarget } from '../../shared/api';
 import { useAdvice, useRepoDetail } from '../lib/queries';
-import { useRepoUpdate, type RepoUpdateState } from '../lib/use-update-check';
+import { useRepoUpdate, useUpdateCheck, type RepoUpdateState } from '../lib/use-update-check';
 import { useSelection } from '../state/selection';
 import { AdviceBasis } from './AdviceBasis';
 import { AdviceCell } from './AdviceCell';
@@ -18,6 +19,8 @@ export interface RepoDetailProps {
   onOpenSettings?(): void;
   /** Right-click → "Open in Download tab": called with the text to look up on the Hub. */
   onOpenInDownload?(hubInput: string): void;
+  /** Opens the preview dialog to pull missing model card & assets for this repo. */
+  onPullMissingAssets?(targets: MissingAssetsTarget[]): void;
 }
 
 /** What a check of this one repo found (shown only for a repo that had the update badge when it was opened). */
@@ -42,7 +45,7 @@ function RepoUpdates({ u, onOpen }: { u: RepoUpdateState; onOpen?: (() => void) 
   );
 }
 
-export function RepoDetail({ repoId, onDeleteWholeRepo, onOpenSettings, onOpenInDownload }: RepoDetailProps) {
+export function RepoDetail({ repoId, onDeleteWholeRepo, onOpenSettings, onOpenInDownload, onPullMissingAssets }: RepoDetailProps) {
   const openPage = useOpenRepoPage();
   const selectAll = useSelection((s) => s.selectAll);
   const detail = useRepoDetail(repoId);
@@ -50,6 +53,7 @@ export function RepoDetail({ repoId, onDeleteWholeRepo, onOpenSettings, onOpenIn
   const block = useDeletionBlock(repoId);
   const d = detail.data;
   const update = useRepoUpdate(repoId, d?.type);
+  const hubDisabled = useUpdateCheck().data?.disabledReason ?? null;
 
   if (detail.isError) return <p role="alert" className="text-danger">{detail.error.message}</p>;
   if (d === undefined) return <p className="text-muted-foreground">Loading…</p>;
@@ -91,6 +95,15 @@ export function RepoDetail({ repoId, onDeleteWholeRepo, onOpenSettings, onOpenIn
       )}
       {update.wanted && (
         <RepoUpdates u={update} onOpen={onOpenInDownload === undefined ? undefined : () => onOpenInDownload(hubInputFor(d.type, d.repoId))} />
+      )}
+      {!d.hasModelCard && onPullMissingAssets !== undefined && (
+        <div data-testid="repo-missing-card" className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-muted-foreground">No model card cached</span>
+          <Button size="sm" disabled={hubDisabled !== null} onClick={() => onPullMissingAssets([{ repoId: d.repoId, type: d.type }])}>
+            Pull model card &amp; assets…
+          </Button>
+          {hubDisabled !== null && <span className="text-warning">{hubDisabled}</span>}
+        </div>
       )}
       <GroupsTable repo={d} blocked={block.blocked} {...(update.outdated === undefined || update.checking ? {} : { outdated: update.outdated })} />
     </div>

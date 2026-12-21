@@ -104,6 +104,7 @@ export interface RepoView {
   apparentBytes: number;                // sum of unique repo-blob payload sizes + plain files
   partialDownloads: number;             // count of .incomplete
   orphanBlobs: number;                  // count of unlinked repo blobs (64-hex and 40-hex)
+  hasModelCard: boolean;                // whether the current snapshot holds a README* file
 }
 
 // ---------- views ----------

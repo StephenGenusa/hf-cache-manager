@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import type { AdviceSettings, MachineProfile } from '../core/advice/types';
-import { classifyRepo } from '../core/classify/classify';
+import { classifyRepo, currentFiles, isAssetFile, isReadme } from '../core/classify/classify';
 import type { HfhubConfig } from '../core/compat/config';
 import { fileStates, requiresBytes, unchangedLinks, type FileState } from '../core/download/cache-state';
 import { remoteRepo, repoFolderName, toRemoteListing, type RemoteListing } from '../core/download/remote-repo';
@@ -24,7 +24,8 @@ import { readGgufHeader, type GgufHeader } from '../core/views/gguf-header';
 import { readToken } from '../core/views/registry';
 import type {
   ApiError, ApiErrorCode, ApiResult, DownloadDoneDTO, DownloadFileDTO, DownloadGroupDTO, DownloadItemDTO, DownloadPreviewDTO,
-  DownloadProgressDTO, DownloadsDTO, HubLookupDTO, RecentLookupDTO, RepoAdviceDTO,
+  DownloadProgressDTO, DownloadsDTO, HubLookupDTO, MissingAssetsPreviewDTO, MissingAssetsRepoDTO, MissingAssetsStartDTO,
+  MissingAssetsTarget, RecentLookupDTO, RepoAdviceDTO,
 } from '../shared/api';
 import { formatBytes } from '../shared/format';
 import { isCommitHash, parseHubInput } from '../shared/hub-input';
@@ -113,6 +114,17 @@ interface Lookup {
 interface Preview {
   hubRoot: string; listing: RemoteListing; revision: string; paths: string[]; fingerprint: string; fits: boolean; reason: string | null;
   expiresAt: number; used: boolean; local: DriveSource | null;
+}
+interface AssetsPreviewEntry {
+  listing: RemoteListing;
+  cards: RemoteListing['files'];
+  media: RemoteListing['files'];
+}
+interface AssetsPreview {
+  hubRoot: string;
+  entries: AssetsPreviewEntry[];
+  expiresAt: number;
+  used: boolean;
 }
 
 const fail = (code: ApiErrorCode, message: string): { ok: false; error: ApiError } => ({ ok: false, error: { code, message } });
@@ -256,6 +268,7 @@ class NotRead extends Error {}
 export class DownloadService {
   private readonly lookups = new Map<string, Lookup>();
   private readonly previews = new Map<string, Preview>();
+  private readonly assetPreviews = new Map<string, AssetsPreview>();
   /** The client built with the token read by the latest look-up or start. */
   private current: { client: HubClient; token: string | null } | null = null;
   /** What the engine holds: every call goes to the current client, so a token set later reaches downloads too. */
@@ -276,6 +289,7 @@ export class DownloadService {
   private prune(now: number): void {
     for (const [id, x] of this.lookups) if (x.expiresAt <= now) this.lookups.delete(id);
     for (const [id, x] of this.previews) if (x.expiresAt <= now) this.previews.delete(id);
+    for (const [id, x] of this.assetPreviews) if (x.expiresAt <= now) this.assetPreviews.delete(id);
   }
 
   /**
@@ -839,6 +853,145 @@ export class DownloadService {
     }
     const notes = [e.data.saveError, e.data.lockError].filter((n): n is string => n !== null);
     return ok({ items: e.data.list().map((i) => itemDto(i, e.data.isLocal(i.id))), disabledReason: null, notes });
+  }
+
+  /**
+   * Checks the Hub at each cached repo's current commit for missing model cards (`README*`) and media assets.
+   * Pulling at the cached commit places files directly into `snapshots/<commit>/` without moving `refs/main` or
+   * re-hashing unchanged model weights.
+   */
+  async missingAssetsPreview(targets: readonly MissingAssetsTarget[]): Promise<ApiResult<MissingAssetsPreviewDTO>> {
+    const c = await this.hubClient(true);
+    if (!c.ok) return c;
+    const m = await this.h.model();
+    if (!m.ok) return m;
+    const { client } = c.data;
+    const activeItems = this.engineNow?.list() ?? [];
+    const results: Array<{ dto: MissingAssetsRepoDTO; entry: AssetsPreviewEntry | null }> = new Array(targets.length);
+
+    await inParallel(targets.map((t, i) => ({ t, i })), HEADER_READS_AT_ONCE, async ({ t, i }) => {
+      const repo = m.data.repos.find((r) => r.id === t.repoId && r.type === t.type);
+      if (repo === undefined) {
+        results[i] = { dto: { repoId: t.repoId, type: t.type, status: 'skipped', cardFiles: 0, cardBytes: 0, mediaFiles: 0, mediaBytes: 0, message: 'Not in the cache' }, entry: null };
+        return;
+      }
+      const targetCommit = currentFiles(repo)[0]?.commit ?? repo.mainCommit ?? repo.snapshots[0] ?? null;
+      if (targetCommit === null) {
+        results[i] = { dto: { repoId: t.repoId, type: t.type, status: 'skipped', cardFiles: 0, cardBytes: 0, mediaFiles: 0, mediaBytes: 0, message: 'No cached snapshot' }, entry: null };
+        return;
+      }
+      let rev;
+      try {
+        rev = await client.revision(t.repoId, t.type, targetCommit);
+      } catch (e) {
+        const msg = e instanceof HubClientError
+          ? (e.code === 'GATED' || e.code === 'UNAUTHORIZED' ? GATED_TEXT : e.code === 'NOT_FOUND' ? 'Cached revision is no longer on the Hub' : e.message)
+          : (e instanceof Error ? e.message : String(e));
+        results[i] = { dto: { repoId: t.repoId, type: t.type, status: 'failed', cardFiles: 0, cardBytes: 0, mediaFiles: 0, mediaBytes: 0, message: msg }, entry: null };
+        return;
+      }
+      const listing = toRemoteListing({ repoId: t.repoId, type: t.type, commit: rev.commit, files: rev.siblings });
+      const states = fileStates(listing, m.data);
+      const queued = queuedEtags(activeItems, listing);
+      const missing = listing.files.filter((f) => isAssetFile(f.path) && states.get(f.path)?.kind !== 'cached' && !queued.has(f.path));
+      const cards = missing.filter((f) => isReadme(f.path));
+      const media = missing.filter((f) => !isReadme(f.path));
+      if (cards.length === 0 && media.length === 0) {
+        results[i] = { dto: { repoId: t.repoId, type: t.type, status: 'none', cardFiles: 0, cardBytes: 0, mediaFiles: 0, mediaBytes: 0, message: null }, entry: null };
+        return;
+      }
+      const cardBytes = requiresBytes(listing, states, cards.map((f) => f.path));
+      const mediaBytes = requiresBytes(listing, states, media.map((f) => f.path));
+      results[i] = {
+        dto: { repoId: t.repoId, type: t.type, status: 'ready', cardFiles: cards.length, cardBytes, mediaFiles: media.length, mediaBytes, message: null },
+        entry: { listing, cards, media },
+      };
+    });
+
+    const room = await this.freeBytes(m.data.hubRoot, '');
+    const now = this.h.now();
+    this.prune(now);
+    while (this.assetPreviews.size >= MAX_PREVIEWS) {
+      const oldest = this.assetPreviews.keys().next();
+      if (oldest.done === true) break;
+      this.assetPreviews.delete(oldest.value);
+    }
+    const previewId = randomUUID();
+    this.assetPreviews.set(previewId, {
+      hubRoot: m.data.hubRoot,
+      entries: results.flatMap((r) => (r.entry === null ? [] : [r.entry])),
+      expiresAt: now + DOWNLOAD_TTL_MS,
+      used: false,
+    });
+    return ok({ previewId, repos: results.map((r) => r.dto), freeBytes: room.free, freeMarginBytes: FREE_MARGIN });
+  }
+
+  /** Starts downloading the missing model cards (and optionally media assets) from a preview (single use). */
+  async missingAssetsStart(previewId: string, opts: { includeMedia: boolean }): Promise<ApiResult<MissingAssetsStartDTO>> {
+    const now = this.h.now();
+    const p = this.assetPreviews.get(previewId);
+    if (p === undefined) return fail('UNKNOWN_PLAN', PREVIEW_GONE_TEXT);
+    if (p.used) return fail('USED', PREVIEW_USED_TEXT);
+    if (now >= p.expiresAt) {
+      this.prune(now);
+      return fail('EXPIRED', PREVIEW_GONE_TEXT);
+    }
+    if (this.h.opRunning()) return fail('BUSY', DL_BUSY_TEXT);
+    p.used = true;
+    const retryable = (r: { ok: false; error: ApiError }): { ok: false; error: ApiError } => { p.used = false; return r; };
+    try {
+      const e = await this.engineFor();
+      if (!e.ok) return retryable(e);
+      if (this.engine?.hubRoot !== p.hubRoot) return fail('STALE', CHANGED_TEXT);
+      const m = await this.h.model();
+      if (!m.ok) return retryable(m);
+      if (this.h.opRunning()) return retryable(fail('BUSY', DL_BUSY_TEXT));
+      const symlinks = await this.h.symlinksSupported();
+      const active = e.data.list();
+      const planned: Array<{ listing: RemoteListing; files: QueueItem['files']; need: number; copies: number }> = [];
+      let totalNeed = 0;
+      let totalCopies = 0;
+      for (const entry of p.entries) {
+        const wanted = opts.includeMedia ? [...entry.cards, ...entry.media] : entry.cards;
+        if (wanted.length === 0) continue;
+        const states = fileStates(entry.listing, m.data);
+        const queued = queuedEtags(active, entry.listing);
+        const fetch = wanted.filter((f) => states.get(f.path)?.kind !== 'cached' && !queued.has(f.path));
+        if (fetch.length === 0) continue;
+        const need = requiresBytes(entry.listing, states, fetch.map((f) => f.path));
+        const copies = symlinks ? 0 : fetch.reduce((n, f) => n + f.size, 0);
+        totalNeed += need;
+        totalCopies += copies;
+        planned.push({
+          listing: entry.listing,
+          files: fetch.map((f) => ({ path: f.path, etag: f.etag, size: f.size, lfs: f.lfs, state: 'queued' as const, bytes: 0, error: null })),
+          need,
+          copies,
+        });
+      }
+      if (planned.length === 0) return retryable(fail('INVALID_INPUT', ALL_QUEUED_TEXT));
+      const room = await this.freeBytes(m.data.hubRoot, '');
+      if (totalNeed + totalCopies > room.free - FREE_MARGIN) {
+        return retryable(fail('INVALID_INPUT', NO_ROOM_TEXT(totalNeed + totalCopies, room.free, room.where)));
+      }
+      const ids: string[] = [];
+      let queuedFiles = 0;
+      for (const plan of planned) {
+        const item: QueueItem = {
+          id: randomUUID(), repoId: plan.listing.repoId, type: plan.listing.type,
+          revision: plan.listing.commit, commit: plan.listing.commit, refAtStart: null,
+          files: plan.files, links: [],
+        };
+        this.live.add(item.id);
+        await e.data.start(item);
+        ids.push(item.id);
+        queuedFiles += plan.files.length;
+      }
+      return ok({ queuedRepos: ids.length, queuedFiles, ids });
+    } catch (err) {
+      p.used = false;
+      throw err;
+    }
   }
 }
 

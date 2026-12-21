@@ -17,7 +17,7 @@ const ids = () => screen.getAllByTestId('repo-row').map((r) => r.getAttribute('d
 function manyRepos(n: number): RepoSummaryDTO[] {
   return Array.from({ length: n }, (_, i) => ({
     repoId: `org/model-${String(i).padStart(5, '0')}`, type: 'model' as const, kinds: ['gguf' as const], badge: 'GGUF · 1 quant',
-    apparentBytes: 1_000_000 + i, lastModifiedMs: i, usage: { lmstudio: 0, ollama: 0 }, partialDownloads: 0, orphanBlobs: 0, ambiguous: false,
+    apparentBytes: 1_000_000 + i, lastModifiedMs: i, usage: { lmstudio: 0, ollama: 0 }, partialDownloads: 0, orphanBlobs: 0, hasModelCard: true, ambiguous: false,
   }));
 }
 

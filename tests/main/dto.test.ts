@@ -72,7 +72,7 @@ test('badges and usage counts for the fixture library', async () => {
 
 test('badgeFor covers every repo kind', () => {
   const v = (kinds: RepoView['kinds'], groups: Array<Partial<RepoView['groups'][number]>> = []): RepoView => ({
-    repoId: 'o/n', type: 'model', kinds, apparentBytes: 0, partialDownloads: 0, orphanBlobs: 0,
+    repoId: 'o/n', type: 'model', kinds, apparentBytes: 0, partialDownloads: 0, orphanBlobs: 0, hasModelCard: false,
     groups: groups.map((g) => ({ key: 'k', kind: 'other', label: 'l', files: [], apparentBytes: 0, locked: false, ...g })),
   });
   expect(badgeFor(v(['gguf'], [{ kind: 'quant' }, { kind: 'mmproj' }]))).toBe('GGUF · 1 quant');

@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { Selection } from '../core/types';
-import type { ApiError, ApiResult, EmptyTarget, ExecResultDTO, PlanDTO } from '../shared/api';
+import type { ApiError, ApiResult, EmptyTarget, ExecResultDTO, MissingAssetsTarget, PlanDTO } from '../shared/api';
 import { ActionBar } from './components/ActionBar';
 import { RepoDetail } from './components/RepoDetail';
 import { RepoList } from './components/RepoList';
@@ -15,6 +15,7 @@ import { SyncDialog } from './components/SyncDialog';
 import { DownloadsDrawer } from './components/DownloadsDrawer';
 import { DownloadMode } from './components/DownloadMode';
 import { ExportDialog } from './components/ExportDialog';
+import { MissingAssetsDialog } from './components/MissingAssetsDialog';
 import { TopBar, type AppMode } from './components/TopBar';
 import { useDownloadSelection } from './state/download-selection';
 import { toast } from './components/ui/toast';
@@ -51,6 +52,7 @@ export function App() {
   const [syncOpen, setSyncOpen] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [exporting, setExporting] = useState<Selection | null>(null);
+  const [pullAssets, setPullAssets] = useState<MissingAssetsTarget[] | null>(null);
   const [mode, setMode] = useState<AppMode>('library');
   /** A repo sent from the library to the Download tab (right-click → Open in Download tab): looked up as the tab opens. */
   const [downloadLookup, setDownloadLookup] = useState<string | null>(null);
@@ -160,6 +162,7 @@ export function App() {
           <RepoList
             activeRepoId={pane === 'repo' ? activeRepoId : null} onActivate={(id) => { setActiveRepoId(id); setPane('repo'); }}
             onOpenHeld={() => setPane('held')} heldActive={pane === 'held'} onOpenInDownload={openInDownload}
+            onPullMissingAssets={setPullAssets}
           />
           <Button data-testid="nav-settings" className="m-2.5 self-start" variant={pane === 'settings' ? 'tonal' : 'default'} aria-pressed={pane === 'settings'} onClick={() => { setSettingsSection(null); setPane('settings'); }}>
             Settings
@@ -176,6 +179,7 @@ export function App() {
                 onDeleteWholeRepo={(repoId) => void open(deleteSource({ repos: [{ repoId, whole: true }] }))}
                 onOpenSettings={() => { setSettingsSection('advice'); setPane('settings'); }}
                 onOpenInDownload={openInDownload}
+                onPullMissingAssets={setPullAssets}
               />
             )}
         </main>
@@ -184,6 +188,7 @@ export function App() {
       {downloadsOpen && <DownloadsDrawer onClose={() => setDownloadsOpen(false)} />}
       <SyncDialog open={syncOpen} onClose={() => setSyncOpen(false)} />
       <ExportDialog selection={exporting} onClose={() => setExporting(null)} onStarted={() => setDownloadsOpen(true)} />
+      <MissingAssetsDialog targets={pullAssets} onClose={() => setPullAssets(null)} onStarted={() => setDownloadsOpen(true)} />
       {mode === 'library' && (
         <ActionBar onReview={(sel) => void open(deleteSource(sel))} onEmptyHeld={() => void open(emptySource({ all: true }))} onExport={setExporting} />
       )}
