@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0 — 2026-12-20
+
+- **Fix: draft and MTP model identification.** Separate MTP and speculative-decoding drafter GGUFs (case-insensitive
+  `mtp/`/`draft/`/`drafter/`/`DFlash/`/`DSpark/`/`EAGLE/` folders, `*-MTP-*.gguf` files alongside main quants, and
+  `*-draft-*`/`*-DFlash-*`/`*-DSpark-*`/`*-EAGLE*` filenames) are now classified as draft files instead of main model
+  quants, while repos with embedded MTP layers keep their main quants. Much smaller auxiliary GGUFs (under half the
+  main model's parameter count) can no longer beat the actual model as the recommended green pick, and **Select the
+  best pick** never picks draft files or enables when no main model quant fits.
+- **Fix: screen flicker with the Downloads panel open.** Isolated the Downloads drawer, its scroll list (with a stable
+  scrollbar gutter), and the main pane onto dedicated layout/paint layers, moved live download speed/ETA onto a
+  height-stable tabular row, and stopped Download mode from re-rendering at 4 Hz on byte/speed progress ticks.
+
 ## 1.2.1 — 2026-12-06
 
 - **Orphaned blobs:** unlinked 64-hex (LFS) and 40-hex (git-sha1) blobs in a repo's `blobs/` folder are now detected
