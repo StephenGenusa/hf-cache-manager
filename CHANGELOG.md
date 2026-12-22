@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.1 — 2026-12-21
+
+- **Fix: download queue stalls when updating model cards or small files on large models.** Unchanged cached blobs larger
+  than 16 MiB (e.g. multi-GB weights) are now verified by existence and expected Hub size when linking a new snapshot,
+  while smaller unchanged files (<= 16 MiB) and all newly downloaded files remain fully content-hashed. Pause+Resume
+  during a commit no longer queues a duplicate second pass once the first pass finishes, and already-present verified
+  blobs now report their full byte count instead of `0 B`.
+- **Fix: false "another program is downloading this" waits and drawer state.** Resuming this app's own `.incomplete`
+  file no longer stalls for 10 minutes on permanent `huggingface_hub` `.locks/*.lock` files. Internal `app.lock` waits
+  now display **Waiting** with the actual reason instead of blaming another program, and fresh queue snapshots no longer
+  stay masked behind stale progress events after a state transition.
+- **Fix: missing model cards & assets pull and update detection.** Pulling missing cards/assets now advances to `main`
+  (linking unchanged cached weights) whenever no held non-asset files changed on `main` — preventing immediate false
+  "out of date" badges — while falling back to the cached commit when weights or configs changed. Unlinked cached card
+  blobs are now linked, pre-existing snapshot entries are skipped instead of failing with "a different file is already
+  there", batch post-download rescans are coalesced, 0-byte Hub files download cleanly, LFS entries prefer `lfs.size`,
+  and update checks ignore files that exist only in superseded snapshots.
+
 ## 1.4.0 — 2026-12-20
 
 - **Missing model cards & assets:** repos whose current cached revision has no `README*` model card can now be found
