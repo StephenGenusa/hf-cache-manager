@@ -17,10 +17,16 @@ export const useDownloads = create<DownloadsStore>()((set) => ({
   live: {},
   disabledReason: null,
   setItems(items, disabledReason) {
-    // A fresh listing is the truth: live entries of files it no longer has are dropped, the rest stay (they are newer).
+    // A fresh listing is authoritative for state transitions; keep a live entry only for newer byte/speed progress in the same state.
     set((s) => {
       const keep: Record<string, DownloadProgressDTO> = {};
-      for (const i of items) for (const f of i.files) { const k = progressKey(i.id, f.path); if (s.live[k] !== undefined) keep[k] = s.live[k]; }
+      for (const i of items) {
+        for (const f of i.files) {
+          const k = progressKey(i.id, f.path);
+          const prev = s.live[k];
+          if (prev !== undefined && prev.state === f.state && prev.bytes >= f.bytes) keep[k] = prev;
+        }
+      }
       return { items, live: keep, disabledReason };
     });
   },

@@ -772,7 +772,8 @@ describe('missing model cards and assets', () => {
       { repoId: 'org/cardless', type: 'model' },
       { repoId: 'org/nocard-on-hub', type: 'model' },
     ]));
-    expect(w.hub.requests.some((r) => r.url.includes(`/api/models/org/cardless/revision/${COMMIT_TINY}`))).toBe(true);
+    // Repos tracking refs/main inspect main first (which matches COMMIT_TINY here, avoiding a redundant commit lookup)
+    expect(w.hub.requests.some((r) => r.url.includes('/api/models/org/cardless/revision/main'))).toBe(true);
     expect(preview.repos).toEqual([
       { repoId: 'org/cardless', type: 'model', status: 'ready', cardFiles: 1, cardBytes: README.length, mediaFiles: 1, mediaBytes: MEDIA.length, message: null },
       { repoId: 'org/nocard-on-hub', type: 'model', status: 'none', cardFiles: 0, cardBytes: 0, mediaFiles: 0, mediaBytes: 0, message: null },
@@ -820,5 +821,137 @@ describe('missing model cards and assets', () => {
     wLow.free.bytes = FREE_MARGIN; // zero headroom above FREE_MARGIN
     const p = unwrap(await wLow.svc.missingAssetsPreview([{ repoId: 'org/tight', type: 'model' }]));
     expect(errOf(await wLow.svc.missingAssetsStart(p.previewId, { includeMedia: false })).code).toBe('INVALID_INPUT');
+  });
+
+  test('when main only updated model cards/assets (held non-asset files unchanged), missingAssets advances to main and links cached weights; when a non-asset file changed, it falls back to cached commit', async () => {
+    const { symlink } = await import('node:fs/promises');
+    const OLD_C = '1'.repeat(40);
+    const NEW_C = '2'.repeat(40);
+    const README_OLD = enc('# old card\n');
+    const README_NEW = enc('# new card on main\n');
+    const CFG_OLD = enc('{"v":1}');
+    const CFG_NEW = enc('{"v":2}');
+    const w = await world({
+      before: async (fx) => {
+        // Repo 1: only README changed on main (weight blob is cached and unchanged)
+        const d1 = join(fx.hubRoot, 'models--org--card-only-main');
+        await mkdir(join(d1, 'blobs'), { recursive: true });
+        await mkdir(join(d1, 'refs'), { recursive: true });
+        await mkdir(join(d1, 'snapshots', OLD_C), { recursive: true });
+        await writeFile(join(d1, 'refs', 'main'), OLD_C);
+        await writeFile(join(d1, 'blobs', sha256Hex(Q4)), Q4);
+        await symlink(`../../blobs/${sha256Hex(Q4)}`, join(d1, 'snapshots', OLD_C, 'm-Q4_K_M.gguf'));
+
+        // Repo 2: config.json also changed on main → must stay pinned to OLD_C so refs/main never points at an incomplete snapshot
+        const d2 = join(fx.hubRoot, 'models--org--weights-changed');
+        await mkdir(join(d2, 'blobs'), { recursive: true });
+        await mkdir(join(d2, 'refs'), { recursive: true });
+        await mkdir(join(d2, 'snapshots', OLD_C), { recursive: true });
+        await writeFile(join(d2, 'refs', 'main'), OLD_C);
+        await writeFile(join(d2, 'blobs', sha256Hex(Q4)), Q4);
+        await writeFile(join(d2, 'blobs', gitBlobId(CFG_OLD)), CFG_OLD);
+        await symlink(`../../blobs/${sha256Hex(Q4)}`, join(d2, 'snapshots', OLD_C, 'm-Q4_K_M.gguf'));
+        await symlink(`../../blobs/${gitBlobId(CFG_OLD)}`, join(d2, 'snapshots', OLD_C, 'config.json'));
+      },
+      repos: [
+        {
+          repoId: 'org/card-only-main', commit: NEW_C, lfs: ['m-Q4_K_M.gguf'],
+          files: { 'm-Q4_K_M.gguf': Q4, 'README.md': README_NEW },
+          revisions: { [OLD_C]: { files: { 'm-Q4_K_M.gguf': Q4, 'README.md': README_OLD } } },
+        },
+        {
+          repoId: 'org/weights-changed', commit: NEW_C, lfs: ['m-Q4_K_M.gguf'],
+          files: { 'm-Q4_K_M.gguf': Q4, 'config.json': CFG_NEW, 'README.md': README_NEW },
+          revisions: { [OLD_C]: { files: { 'm-Q4_K_M.gguf': Q4, 'config.json': CFG_OLD, 'README.md': README_OLD } } },
+        },
+      ],
+    });
+
+    const p = unwrap(await w.svc.missingAssetsPreview([
+      { repoId: 'org/card-only-main', type: 'model' },
+      { repoId: 'org/weights-changed', type: 'model' },
+    ]));
+    expect(p.repos.find((r) => r.repoId === 'org/card-only-main')).toMatchObject({ status: 'ready', cardFiles: 1, cardBytes: README_NEW.length });
+    expect(p.repos.find((r) => r.repoId === 'org/weights-changed')).toMatchObject({ status: 'ready', cardFiles: 1, cardBytes: README_OLD.length });
+
+    unwrap(await w.svc.missingAssetsStart(p.previewId, { includeMedia: true }));
+    await w.whenDone(2);
+
+    // Repo 1 advanced to NEW_C with the new README and linked unchanged weights
+    const d1 = join(w.fx.hubRoot, 'models--org--card-only-main');
+    expect(await readFile(join(d1, 'refs', 'main'), 'utf8')).toBe(NEW_C);
+    expect(await readFile(join(d1, 'snapshots', NEW_C, 'README.md'), 'utf8')).toBe('# new card on main\n');
+    expect(await readlink(join(d1, 'snapshots', NEW_C, 'm-Q4_K_M.gguf'))).toBe(`../../blobs/${sha256Hex(Q4)}`);
+
+    // Repo 2 stayed on OLD_C with OLD_C's README and its existing config.json intact
+    const d2 = join(w.fx.hubRoot, 'models--org--weights-changed');
+    expect(await readFile(join(d2, 'refs', 'main'), 'utf8')).toBe(OLD_C);
+    expect(await readFile(join(d2, 'snapshots', OLD_C, 'README.md'), 'utf8')).toBe('# old card\n');
+    expect(await readFile(join(d2, 'snapshots', OLD_C, 'config.json'), 'utf8')).toBe('{"v":1}');
+  });
+
+  test('missingAssets links a README whose blob is already cached (unlinked) and skips an asset already present in the snapshot', async () => {
+    const COMMIT_A = '3'.repeat(40);
+    const MEDIA = enc('PNGDATA123456');
+    const w = await world({
+      before: async (fx) => {
+        const d = join(fx.hubRoot, 'models--org--orphan-card');
+        await mkdir(join(d, 'blobs'), { recursive: true });
+        await mkdir(join(d, 'refs'), { recursive: true });
+        await mkdir(join(d, 'snapshots', COMMIT_A), { recursive: true });
+        await writeFile(join(d, 'refs', 'main'), COMMIT_A);
+        await writeFile(join(d, 'snapshots', COMMIT_A, 'm-Q4_K_M.gguf'), Q4);
+        // README blob is already in blobs/, just not linked into snapshots/<COMMIT_A>/
+        await writeFile(join(d, 'blobs', gitBlobId(README)), README);
+        // demo.png already exists in snapshots/<COMMIT_A>/ as a plain file with different size (must NOT be queued to fail with EXISTS)
+        await writeFile(join(d, 'snapshots', COMMIT_A, 'demo.png'), 'existing');
+      },
+      repos: [{
+        repoId: 'org/orphan-card', commit: COMMIT_A, lfs: ['m-Q4_K_M.gguf'],
+        files: { 'm-Q4_K_M.gguf': Q4, 'README.md': README, 'demo.png': MEDIA },
+      }],
+    });
+
+    const p = unwrap(await w.svc.missingAssetsPreview([{ repoId: 'org/orphan-card', type: 'model' }]));
+    expect(p.repos[0]).toMatchObject({ status: 'ready', cardFiles: 1, cardBytes: 0, mediaFiles: 0, mediaBytes: 0 });
+    const started = unwrap(await w.svc.missingAssetsStart(p.previewId, { includeMedia: true }));
+    expect(started.queuedFiles).toBe(1);
+    await w.whenDone(1);
+    const d = join(w.fx.hubRoot, 'models--org--orphan-card');
+    expect(await readlink(join(d, 'snapshots', COMMIT_A, 'README.md'))).toBe(`../../blobs/${gitBlobId(README)}`);
+    expect(await readFile(join(d, 'snapshots', COMMIT_A, 'demo.png'), 'utf8')).toBe('existing');
+  });
+
+  test('batch downloads finishing concurrently coalesce post-download rescans instead of scanning once per repo', async () => {
+    const COMMIT_A = '4'.repeat(40);
+    let scans = 0;
+    const w = await world({
+      before: async (fx) => {
+        for (const name of ['r1', 'r2', 'r3', 'r4']) {
+          const d = join(fx.hubRoot, `models--org--${name}`);
+          await mkdir(join(d, 'refs'), { recursive: true });
+          await mkdir(join(d, 'snapshots', COMMIT_A), { recursive: true });
+          await writeFile(join(d, 'refs', 'main'), COMMIT_A);
+          await writeFile(join(d, 'snapshots', COMMIT_A, 'm-Q4_K_M.gguf'), Q4);
+        }
+      },
+      repos: ['r1', 'r2', 'r3', 'r4'].map((name) => ({
+        repoId: `org/${name}`, commit: COMMIT_A, lfs: ['m-Q4_K_M.gguf'],
+        files: { 'm-Q4_K_M.gguf': Q4, 'README.md': README },
+      })),
+      over: {
+        scanRunner: async (hubRoot, emit, signal) => {
+          scans += 1;
+          await new Promise((r) => setTimeout(r, 40));
+          return inProcessScanRunner(hubRoot, emit, signal);
+        },
+      },
+    });
+    unwrap(await w.svc.scan());
+    scans = 0;
+    const p = unwrap(await w.svc.missingAssetsPreview(['r1', 'r2', 'r3', 'r4'].map((n) => ({ repoId: `org/${n}`, type: 'model' as const }))));
+    unwrap(await w.svc.missingAssetsStart(p.previewId, { includeMedia: false }));
+    await w.whenDone(4);
+    expect(scans).toBeLessThanOrEqual(2);
   });
 });

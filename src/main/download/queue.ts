@@ -16,9 +16,10 @@ export interface QueueFile { path: string; etag: string; size: number; lfs: bool
  * The ref is moved at the end only while it still names that commit, so it never goes back to an older one. Missing
  * (an item saved before this field existed): unknown, so the ref is never moved for it.
  */
+export interface QueueLink { path: string; etag: string; size?: number }
 export interface QueueItem {
   id: string; repoId: string; type: RepoType; revision: string; commit: string; refAtStart?: string | null;
-  files: QueueFile[]; links: Array<{ path: string; etag: string }>;
+  files: QueueFile[]; links: QueueLink[];
 }
 export interface DownloadsBlock { version: 1; items: QueueItem[] }
 export const EMPTY_DOWNLOADS: DownloadsBlock = { version: 1, items: [] };
@@ -43,7 +44,11 @@ const FILE = z.strictObject({
 }).refine((f) => f.lfs === (f.etag.length === 64), 'an LFS file has a 64-hex etag, any other a 40-hex one')
   .refine((f) => f.bytes <= f.size, 'more bytes than the file has');
 
-const LINK = z.strictObject({ path: z.string().min(1).max(MAX_PATH).refine(isSafeSiblingPath, 'unsafe path'), etag: z.string().regex(ETAG) });
+const LINK = z.strictObject({
+  path: z.string().min(1).max(MAX_PATH).refine(isSafeSiblingPath, 'unsafe path'),
+  etag: z.string().regex(ETAG),
+  size: SIZE.optional(),
+});
 
 const unique = (paths: string[]): boolean => new Set(paths).size === paths.length;
 

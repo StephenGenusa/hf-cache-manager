@@ -34,6 +34,12 @@ export const OTHER_RETRY_MS = 30_000;
 export const OTHER_FRESH_MS = 10 * 60_000;
 /** At most 4 progress events per second per file; state changes are always sent. */
 export const PROGRESS_MS = 250;
+/**
+ * Unchanged cached blobs up to this size are content-hashed before linking into a new snapshot; larger cached blobs
+ * (e.g. multi-GB weights already in the cache) are verified by existence and expected Hub size so a README update
+ * never stalls the queue for minutes.
+ */
+export const UNCHANGED_HASH_LIMIT_BYTES = 16 * 1024 * 1024;
 
 export const MSG = {
   otherProgram: 'another program is downloading this',
@@ -72,6 +78,8 @@ export interface DownloadEngineDeps {
   fs?: ReadFs;
   /** Waits `ms`, rejecting with the signal's reason when it aborts. Tests shorten it. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Unchanged-blob size threshold for full content hashing in finish() (defaults to UNCHANGED_HASH_LIMIT_BYTES). */
+  unchangedHashLimitBytes?: number;
 }
 
 /**
@@ -170,6 +178,8 @@ export class DownloadEngine {
   private readonly lastProgress = new Map<string, { at: number; bytes: number }>();
   /** Bytes each running file will still write (its rest, plus its snapshot copy without symlinks), across files. */
   private readonly reserved = new Map<string, () => number>();
+  /** Facts of `.incomplete` files this engine itself last closed, so a stale `.locks` file does not self-block resume. */
+  private readonly ownPartials = new Map<string, FileFacts>();
   private readonly fs: ReadFs;
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   private dirty = false;
@@ -309,7 +319,8 @@ export class DownloadEngine {
   /** Never throws: every outcome ends as a state (an abort leaves the state pause() set). */
   private async runFile(item: QueueItem, f: QueueFile, signal: AbortSignal): Promise<void> {
     try {
-      if (signal.aborted) return;
+      // A chained launch (Pause + Resume during commit) must not re-run a file whose earlier commit already finished.
+      if (signal.aborted || f.state === 'done') return;
       await this.oneAtATime(this.blobKey(item, f), signal, () => this.pipeline(item, f, signal));
     } catch (thrown) {
       let e = thrown;
@@ -361,6 +372,7 @@ export class DownloadEngine {
       if ((await this.facts(blob)) !== null) {
         this.set(item, f, 'verifying', null);
         const src = await this.verifyBlob(dfs, f);
+        f.bytes = f.size;
         if (signal.aborted) throw signal.reason;
         if (!this.d.symlinksSupported && !(await this.roomFor(item, f, dfs, f.size))) throw new Stop('paused-disk', MSG.diskFull);
         return this.commit(item, f, dfs, signal, { blob: src });
@@ -387,12 +399,18 @@ export class DownloadEngine {
     await this.commit(item, f, dfs, signal, { incomplete: facts });
   }
 
-  /** `.locks/<folder>/<etag>.lock` present and blobs/<etag>.incomplete modified in the last 10 minutes. */
+  /** `.locks/<folder>/<etag>.lock` present and blobs/<etag>.incomplete modified by another program in the last 10 minutes. */
   private async otherDownloader(item: QueueItem, inc: string, f: QueueFile): Promise<boolean> {
     const lock = join(this.d.hubRoot, '.locks', repoFolderName(item.repoId, item.type), `${f.etag}.lock`);
     if ((await this.facts(lock)) === null) return false;
     const partial = await this.facts(inc);
-    return partial !== null && this.d.now() - partial.mtimeMs < OTHER_FRESH_MS;
+    if (partial === null) {
+      this.ownPartials.delete(inc);
+      return false;
+    }
+    const own = this.ownPartials.get(inc);
+    if (own !== undefined && factsMatch(partial, own)) return false;
+    return this.d.now() - partial.mtimeMs < OTHER_FRESH_MS;
   }
 
   /**
@@ -408,7 +426,7 @@ export class DownloadEngine {
     f.bytes = from;
     // Without symlinks the snapshot entry is a second copy of the file: that needs room too.
     if (!(await this.roomFor(item, f, dfs, f.size - from + (this.d.symlinksSupported ? 0 : f.size)))) throw new Stop('paused-disk', MSG.diskFull);
-    if (from === f.size) return;
+    if (cur !== null && from === f.size) return;
     await dfs.ensureDirs(item.commit, this.relDir(f.path));
     this.set(item, f, 'downloading', null);
     const attempt = new AbortController();
@@ -432,7 +450,8 @@ export class DownloadEngine {
         failure = e;
       }
       try {
-        await w.close();
+        const closed = await w.close();
+        this.ownPartials.set(inc, closed);
       } catch (e) {
         failure ??= e;
       }
@@ -506,9 +525,12 @@ export class DownloadEngine {
       await dfs.ensureDirs(item.commit, this.relDir(f.path));
       let note: string | null = null;
       if ('incomplete' in have) {
-        if ((await dfs.commitBlob(f.etag, have.incomplete)) === 'already-present') {
+        const committed = await dfs.commitBlob(f.etag, have.incomplete);
+        if (committed === 'already-present') {
           await this.verifyBlob(dfs, f);
           note = `the same file was already in the cache; this download's partial file is left at ${dfs.incompletePath(f.etag)}`;
+        } else {
+          this.ownPartials.delete(dfs.incompletePath(f.etag));
         }
       } else {
         const now = await dfs.blobSource(f.etag);
@@ -571,27 +593,31 @@ export class DownloadEngine {
       throw new Stop('paused-disk', `${MSG.diskFull} (the unchanged files still to copy need ${links} bytes)`);
     }
     const bad: string[] = [];
-    // Hashing the unchanged files can take minutes (they are often the repo's large weights, and the file being
-    // committed a README): the file's line says what is being read and how far it is, so it never looks stuck.
+    const hashLimit = this.d.unchangedHashLimitBytes ?? UNCHANGED_HASH_LIMIT_BYTES;
+    // Small unchanged blobs (<= hashLimit) are content-hashed before linking; larger already-cached blobs (e.g.
+    // multi-GB weights) are checked by existence and expected Hub size so a README update never blocks for minutes.
     let total = 0;
+    let hashedCount = 0;
     for (const l of item.links) {
       const src = await dfs.blobSource(l.etag);
-      if (src?.ok === true) total += src.facts.size;
+      if (src?.ok === true && (l.size === undefined || src.facts.size === l.size) && src.facts.size <= hashLimit) {
+        total += src.facts.size;
+        hashedCount += 1;
+      }
     }
     let read = 0;
-    const n = item.links.length;
     const checking = (force: boolean): void => {
-      if (n > 0) this.note(item, f, `Checking ${n} unchanged ${n === 1 ? 'file' : 'files'} already in the cache before linking ${n === 1 ? 'it' : 'them'}: ${formatBytes(Math.min(read, total))} of ${formatBytes(total)}`, force);
+      if (hashedCount > 0) this.note(item, f, `Checking ${hashedCount} unchanged ${hashedCount === 1 ? 'file' : 'files'} already in the cache before linking ${hashedCount === 1 ? 'it' : 'them'}: ${formatBytes(Math.min(read, total))} of ${formatBytes(total)}`, force);
     };
     checking(true);
     for (const l of item.links) {
-      // The cached blob is linked only after its content hash (which covers its size) matches the Hub's etag; a
-      // store link is checked through its payload.
       const src = await dfs.blobSource(l.etag);
-      const same = src !== null && src.ok && await this.hashMatches(src.path, src.facts, { size: src.facts.size, etag: l.etag, lfs: l.etag.length === 64 },
-        (bytes) => { read += bytes; checking(false); });
-      checking(true);
-      if (src === null || !src.ok || !same) {
+      const sizeOk = src !== null && src.ok && (l.size === undefined || src.facts.size === l.size);
+      const same = sizeOk && (src.facts.size > hashLimit
+        || await this.hashMatches(src.path, src.facts, { size: src.facts.size, etag: l.etag, lfs: l.etag.length === 64 },
+          (bytes) => { read += bytes; checking(false); }));
+      if (sizeOk && src.facts.size <= hashLimit) checking(true);
+      if (!same) {
         bad.push(l.path);
         continue;
       }

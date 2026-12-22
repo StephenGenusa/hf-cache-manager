@@ -91,7 +91,7 @@ export function MissingAssetsDialog({ targets, onClose, onStarted }: MissingAsse
         <DialogHeader>
           <DialogTitle>Pull missing model cards &amp; assets</DialogTitle>
           <DialogDescription>
-            Checks each repo&apos;s cached revision on the Hub and downloads only missing README cards and assets into the existing snapshot.
+            Checks each repo on the Hub and downloads missing README cards and assets (advancing to main when cached weights are unchanged, otherwise into the cached snapshot).
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4 text-[13px]">

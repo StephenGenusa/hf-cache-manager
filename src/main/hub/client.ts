@@ -284,7 +284,7 @@ export function createHubClient(d: HubClientDeps): HubClient {
       if (paths.has(s.rfilename)) throw bad(`The Hub listing names '${s.rfilename}' twice`);
       paths.add(s.rfilename);
       const lfs = s.lfs != null;
-      return { path: s.rfilename, size: s.size ?? s.lfs?.size ?? null, etag: lfs ? s.lfs!.sha256 : s.blobId ?? null, lfs };
+      return { path: s.rfilename, size: lfs ? (s.lfs?.size ?? s.size ?? null) : (s.size ?? null), etag: lfs ? s.lfs!.sha256 : s.blobId ?? null, lfs };
     });
     return {
       repoId, type, commit: v.sha.toLowerCase(),

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { CacheModel, Repo } from '../types';
 import { repoFolderName, type RemoteListing } from './remote-repo';
 
@@ -24,7 +25,7 @@ function hasBlob(repo: Repo, model: CacheModel, etag: string, size: number): boo
     const payload = model.store[b.storePath];
     return payload !== undefined && payload.facts.isFile && !payload.facts.isSymlink && payload.facts.size === size;
   }
-  const path = `${repo.folder}/blobs/${etag}`;
+  const path = join(repo.folder, 'blobs', etag);
   return repo.otherFiles.some((o) => o.path === path && o.facts.isFile && !o.facts.isSymlink && o.facts.size === size);
 }
 
@@ -93,13 +94,14 @@ export function unchangedLinks(l: RemoteListing, model: CacheModel): Array<{ pat
 }
 
 /**
- * The listing's files the cache already holds an older version of: some snapshot has the path, and the Hub's blob is
- * not in the cache (an update, or an update whose download was interrupted). A file the cache never had is not one.
+ * The listing's files the cache's current snapshot holds an older version of: the current snapshot has the path, and
+ * the Hub's blob is not in the cache (an update, or an update whose download was interrupted). Files that exist only
+ * in superseded snapshots or that the cache never had are not included.
  */
 export function outdatedFiles(l: RemoteListing, model: CacheModel): RemoteListing['files'] {
   const repo = cachedRepo(l, model);
   if (!repo) return [];
-  const held = new Set(repo.files.map((f) => f.relpath));
+  const held = new Set(repo.files.filter((f) => f.isCurrent).map((f) => f.relpath));
   const states = fileStates(l, model);
   return l.files.filter((f) => {
     const kind = states.get(f.path)?.kind;

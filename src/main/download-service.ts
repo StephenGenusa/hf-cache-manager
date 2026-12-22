@@ -119,6 +119,8 @@ interface AssetsPreviewEntry {
   listing: RemoteListing;
   cards: RemoteListing['files'];
   media: RemoteListing['files'];
+  /** True when pulling from `main` (none of the repo's currently held non-asset files changed on `main`). */
+  advanceMain: boolean;
 }
 interface AssetsPreview {
   hubRoot: string;
@@ -283,6 +285,9 @@ export class DownloadService {
   private restored: DownloadEngine | null = null;
   /** Downloads seen unfinished this session: only these get the rescan + downloadDone when their last file is done. */
   private readonly live = new Set<string>();
+  /** Completed downloads waiting to be announced after a coalesced rescan. */
+  private readonly pendingDone: QueueItem[] = [];
+  private rescanning: Promise<void> | null = null;
 
   constructor(private readonly h: DownloadHost, private readonly o: DownloadOptions = {}) {}
 
@@ -398,16 +403,30 @@ export class DownloadService {
   }
 
   private async finished(item: QueueItem): Promise<void> {
-    try {
-      await this.h.rescan();
-    } catch {
-      // the toast still comes; the library shows the last scan
-    }
-    try {
-      this.h.emitDone({ id: item.id, repoId: item.repoId, type: item.type });
-    } catch {
-      // no window
-    }
+    this.pendingDone.push(item);
+    if (this.rescanning !== null) return;
+    this.rescanning = (async () => {
+      try {
+        while (this.pendingDone.length > 0) {
+          const batch = this.pendingDone.splice(0);
+          try {
+            await this.h.rescan();
+          } catch {
+            // the toast still comes; the library shows the last scan
+          }
+          for (const done of batch) {
+            try {
+              this.h.emitDone({ id: done.id, repoId: done.repoId, type: done.type });
+            } catch {
+              // no window
+            }
+          }
+        }
+      } finally {
+        this.rescanning = null;
+      }
+    })();
+    await this.rescanning;
   }
 
   /**
@@ -732,7 +751,10 @@ export class DownloadService {
     const item: QueueItem = {
       id: randomUUID(), repoId: listing.repoId, type: listing.type, revision: p.revision, commit: listing.commit,
       refAtStart, files,
-      links: unchangedLinks(listing, m.data).filter((x) => !fetched.has(x.path)),
+      links: unchangedLinks(listing, m.data).filter((x) => !fetched.has(x.path)).map((x) => {
+        const size = byPath.get(x.path)?.size;
+        return size === undefined ? x : { ...x, size };
+      }),
     };
     this.live.add(item.id);
     await e.data.start(item, p.local === null ? undefined : { open: p.local.open });
@@ -856,9 +878,10 @@ export class DownloadService {
   }
 
   /**
-   * Checks the Hub at each cached repo's current commit for missing model cards (`README*`) and media assets.
-   * Pulling at the cached commit places files directly into `snapshots/<commit>/` without moving `refs/main` or
-   * re-hashing unchanged model weights.
+   * Checks the Hub for missing model cards (`README*`) and media assets for each cached repo.
+   * When the repo tracks `refs/main` and none of its currently held non-asset files changed on `main`, pulls from
+   * `main` (linking unchanged cached weights and advancing `refs/main`) so the repo stays up to date; otherwise falls
+   * back to the cached commit so existing snapshots are never left incomplete.
    */
   async missingAssetsPreview(targets: readonly MissingAssetsTarget[]): Promise<ApiResult<MissingAssetsPreviewDTO>> {
     const c = await this.hubClient(true);
@@ -875,14 +898,40 @@ export class DownloadService {
         results[i] = { dto: { repoId: t.repoId, type: t.type, status: 'skipped', cardFiles: 0, cardBytes: 0, mediaFiles: 0, mediaBytes: 0, message: 'Not in the cache' }, entry: null };
         return;
       }
-      const targetCommit = currentFiles(repo)[0]?.commit ?? repo.mainCommit ?? repo.snapshots[0] ?? null;
+      const cur = currentFiles(repo);
+      const targetCommit = cur[0]?.commit ?? repo.mainCommit ?? repo.snapshots[0] ?? null;
       if (targetCommit === null) {
         results[i] = { dto: { repoId: t.repoId, type: t.type, status: 'skipped', cardFiles: 0, cardBytes: 0, mediaFiles: 0, mediaBytes: 0, message: 'No cached snapshot' }, entry: null };
         return;
       }
-      let rev;
+      let listing: RemoteListing;
+      let advanceMain = false;
       try {
-        rev = await client.revision(t.repoId, t.type, targetCommit);
+        if (repo.mainCommit !== null) {
+          const mainRev = await client.revision(t.repoId, t.type, 'main');
+          const mainListing = toRemoteListing({ repoId: t.repoId, type: t.type, commit: mainRev.commit, files: mainRev.siblings });
+          if (mainListing.commit === targetCommit) {
+            listing = mainListing;
+          } else {
+            const mainStates = fileStates(mainListing, m.data);
+            const mainUnchanged = new Set(unchangedLinks(mainListing, m.data).map((x) => x.path));
+            const inMainSnap = new Set(repo.files.filter((f) => f.commit === mainListing.commit).map((f) => f.relpath));
+            const nonAssetCur = cur.filter((sf) => !isAssetFile(sf.relpath));
+            const safeToAdvance = nonAssetCur.length > 0 && nonAssetCur.every(
+              (sf) => mainStates.get(sf.relpath)?.kind === 'cached' && (mainUnchanged.has(sf.relpath) || inMainSnap.has(sf.relpath)),
+            );
+            if (safeToAdvance) {
+              listing = mainListing;
+              advanceMain = true;
+            } else {
+              const rev = await client.revision(t.repoId, t.type, targetCommit);
+              listing = toRemoteListing({ repoId: t.repoId, type: t.type, commit: rev.commit, files: rev.siblings });
+            }
+          }
+        } else {
+          const rev = await client.revision(t.repoId, t.type, targetCommit);
+          listing = toRemoteListing({ repoId: t.repoId, type: t.type, commit: rev.commit, files: rev.siblings });
+        }
       } catch (e) {
         const msg = e instanceof HubClientError
           ? (e.code === 'GATED' || e.code === 'UNAUTHORIZED' ? GATED_TEXT : e.code === 'NOT_FOUND' ? 'Cached revision is no longer on the Hub' : e.message)
@@ -890,10 +939,14 @@ export class DownloadService {
         results[i] = { dto: { repoId: t.repoId, type: t.type, status: 'failed', cardFiles: 0, cardBytes: 0, mediaFiles: 0, mediaBytes: 0, message: msg }, entry: null };
         return;
       }
-      const listing = toRemoteListing({ repoId: t.repoId, type: t.type, commit: rev.commit, files: rev.siblings });
       const states = fileStates(listing, m.data);
       const queued = queuedEtags(activeItems, listing);
-      const missing = listing.files.filter((f) => isAssetFile(f.path) && states.get(f.path)?.kind !== 'cached' && !queued.has(f.path));
+      const inTargetSnap = new Set(repo.files.filter((f) => f.commit === listing.commit).map((f) => f.relpath));
+      const curPaths = new Set(cur.map((f) => f.relpath));
+      const missing = listing.files.filter((f) => isAssetFile(f.path)
+        && !queued.has(f.path)
+        && !inTargetSnap.has(f.path)
+        && !(advanceMain && curPaths.has(f.path) && states.get(f.path)?.kind === 'cached'));
       const cards = missing.filter((f) => isReadme(f.path));
       const media = missing.filter((f) => !isReadme(f.path));
       if (cards.length === 0 && media.length === 0) {
@@ -904,7 +957,7 @@ export class DownloadService {
       const mediaBytes = requiresBytes(listing, states, media.map((f) => f.path));
       results[i] = {
         dto: { repoId: t.repoId, type: t.type, status: 'ready', cardFiles: cards.length, cardBytes, mediaFiles: media.length, mediaBytes, message: null },
-        entry: { listing, cards, media },
+        entry: { listing, cards, media, advanceMain },
       };
     });
 
@@ -948,23 +1001,44 @@ export class DownloadService {
       if (this.h.opRunning()) return retryable(fail('BUSY', DL_BUSY_TEXT));
       const symlinks = await this.h.symlinksSupported();
       const active = e.data.list();
-      const planned: Array<{ listing: RemoteListing; files: QueueItem['files']; need: number; copies: number }> = [];
+      const planned: Array<{
+        listing: RemoteListing; files: QueueItem['files']; links: QueueItem['links']; revision: string; refAtStart: string | null;
+        need: number; copies: number;
+      }> = [];
       let totalNeed = 0;
       let totalCopies = 0;
       for (const entry of p.entries) {
         const wanted = opts.includeMedia ? [...entry.cards, ...entry.media] : entry.cards;
         if (wanted.length === 0) continue;
+        const repo = m.data.repos.find((r) => r.id === entry.listing.repoId && r.type === entry.listing.type);
         const states = fileStates(entry.listing, m.data);
         const queued = queuedEtags(active, entry.listing);
-        const fetch = wanted.filter((f) => states.get(f.path)?.kind !== 'cached' && !queued.has(f.path));
+        const inTargetSnap = new Set((repo?.files ?? []).filter((f) => f.commit === entry.listing.commit).map((f) => f.relpath));
+        const curPaths = new Set((repo === undefined ? [] : currentFiles(repo)).map((f) => f.relpath));
+        const fetch = wanted.filter((f) => !queued.has(f.path)
+          && !inTargetSnap.has(f.path)
+          && !(entry.advanceMain && curPaths.has(f.path) && states.get(f.path)?.kind === 'cached'));
         if (fetch.length === 0) continue;
         const need = requiresBytes(entry.listing, states, fetch.map((f) => f.path));
         const copies = symlinks ? 0 : fetch.reduce((n, f) => n + f.size, 0);
         totalNeed += need;
         totalCopies += copies;
+        const fetched = new Set(fetch.map((f) => f.path));
+        const byPath = new Map(entry.listing.files.map((f) => [f.path, f]));
+        const revision = entry.advanceMain ? 'main' : entry.listing.commit;
+        const refAtStart = entry.advanceMain ? await refCommit(this.h.fs, p.hubRoot, entry.listing, 'main') : null;
+        const links = entry.advanceMain
+          ? unchangedLinks(entry.listing, m.data).filter((x) => !fetched.has(x.path)).map((x) => {
+            const size = byPath.get(x.path)?.size;
+            return size === undefined ? x : { ...x, size };
+          })
+          : [];
         planned.push({
           listing: entry.listing,
           files: fetch.map((f) => ({ path: f.path, etag: f.etag, size: f.size, lfs: f.lfs, state: 'queued' as const, bytes: 0, error: null })),
+          links,
+          revision,
+          refAtStart,
           need,
           copies,
         });
@@ -979,8 +1053,8 @@ export class DownloadService {
       for (const plan of planned) {
         const item: QueueItem = {
           id: randomUUID(), repoId: plan.listing.repoId, type: plan.listing.type,
-          revision: plan.listing.commit, commit: plan.listing.commit, refAtStart: null,
-          files: plan.files, links: [],
+          revision: plan.revision, commit: plan.listing.commit, refAtStart: plan.refAtStart,
+          files: plan.files, links: plan.links,
         };
         this.live.add(item.id);
         await e.data.start(item);

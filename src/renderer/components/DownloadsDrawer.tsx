@@ -27,12 +27,14 @@ function FileLine({ itemId, repoId, file }: { itemId: string; repoId: string; fi
   const advice = useAdvice(repoId).data;
   const parts = advice?.groups.flatMap((g) => g.files).find((x) => x.relpath === f.path)?.parts;
   const left = timeLeft(f);
+  const stateLabel = f.state === 'waiting-other' && f.error !== null && !f.error.startsWith('another program')
+    ? 'Waiting' : STATE_TEXT[f.state];
   return (
     <li data-testid="download-file" className="py-1 text-xs">
       <div className="break-all font-mono">{parts !== undefined ? <NameParts parts={parts} /> : f.path}</div>
       <div className="text-muted-foreground tabular-nums">
         {formatBytes(f.bytes)} / {formatBytes(f.size)}
-        {' · '}<span data-testid="download-state" className={f.state === 'failed' ? 'text-danger' : undefined}>{STATE_TEXT[f.state]}</span>
+        {' · '}<span data-testid="download-state" className={f.state === 'failed' ? 'text-danger' : undefined}>{stateLabel}</span>
       </div>
       {f.state === 'downloading' && (
         <div data-testid="download-rate" className="min-h-4 text-muted-foreground tabular-nums">
@@ -40,7 +42,7 @@ function FileLine({ itemId, repoId, file }: { itemId: string; repoId: string; fi
         </div>
       )}
       {f.state === 'failed' && f.error !== null && <div data-testid="download-error" className="break-all text-danger">{f.error}</div>}
-      {f.state === 'verifying' && f.error !== null && <div data-testid="download-progress-note" className="text-muted-foreground">{f.error}</div>}
+      {(f.state === 'verifying' || f.state === 'waiting-other') && f.error !== null && <div data-testid="download-progress-note" className="text-muted-foreground">{f.error}</div>}
       {f.state === 'done' && f.error !== null && <div data-testid="download-note" className="break-all text-muted-foreground">{f.error}</div>}
     </li>
   );

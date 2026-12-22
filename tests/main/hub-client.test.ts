@@ -109,6 +109,16 @@ describe('revision()', () => {
     expect(h.requests[0]!.url).toBe(`${h.endpoint}/api/models/org/model/revision/main?blobs=true`);
   });
 
+  test('prefers lfs.size over sibling.size when an LFS entry carries a pointer size in sibling.size', async () => {
+    const sha = sha256Hex(bytes(5000));
+    const f = (async () => Response.json({
+      sha: C1,
+      siblings: [{ rfilename: 'asset.png', size: 132, blobId: 'a'.repeat(40), lfs: { sha256: sha, size: 5000 } }],
+    })) as unknown as typeof fetch;
+    const rev = await createHubClient({ endpoint: loopEp('http://127.0.0.1:9'), token: null, fetch: f }).revision('org/m', 'model', 'main');
+    expect(rev.siblings).toEqual([{ path: 'asset.png', size: 5000, etag: sha, lfs: true }]);
+  });
+
   test('datasets use /api/datasets/', async () => {
     const h = await start();
     const rev = await client(h).revision('org/data', 'dataset', C2);

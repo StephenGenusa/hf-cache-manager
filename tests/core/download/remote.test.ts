@@ -292,4 +292,18 @@ describe('outdatedFiles', () => {
     await rb.link(COMMIT, 'changed.bin', hex('n1'));
     expect(outdatedFiles(l, await scanHub(hb.hub))).toEqual([]);
   });
+
+  it('ignores files that exist only in a superseded snapshot and not in the current snapshot', async () => {
+    const hb = await hubBuilder();
+    const rb = hb.repo('o/m');
+    await rb.blob(hex('old-card'), 10);
+    await rb.link(OLD, 'README.md', hex('old-card'));
+    await rb.blob(hex('weight'), 20);
+    await rb.link(OLD, 'model.gguf', hex('weight'));
+    await rb.link(COMMIT, 'model.gguf', hex('weight'));
+    await rb.main(COMMIT);
+    const model = await scanHub(hb.hub);
+    const l = mk([['README.md', 15, hex('new-card')], ['model.gguf', 20, hex('weight')]]);
+    expect(outdatedFiles(l, model)).toEqual([]);
+  });
 });

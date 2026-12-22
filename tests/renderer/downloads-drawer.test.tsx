@@ -65,6 +65,26 @@ test.each([
   expect(within(drawer).getByTestId('download-state')).toHaveTextContent(text);
 });
 
+test('waiting-other caused by an internal deletion or sync shows Waiting and the actual reason note', async () => {
+  renderWithProviders(<App />, makeFakeApi({ downloads: queue([item({ state: 'waiting-other', error: 'waiting for a deletion or sync to finish' })]) }));
+  await waitFor(() => expect(screen.getByTestId('downloads-badge')).toBeInTheDocument());
+  const { drawer } = await open();
+  expect(within(drawer).getByTestId('download-state')).toHaveTextContent('Waiting');
+  expect(within(drawer).getByTestId('download-progress-note')).toHaveTextContent('waiting for a deletion or sync to finish');
+});
+
+test('setItems replaces stale live state when main reports a different state, while preserving newer bytes within the same state', () => {
+  const f = item({ state: 'downloading', bytes: 100 });
+  useDownloads.getState().setItems([f], null);
+  useDownloads.getState().applyProgress([{ id: 'dl1', path: 'model-Q4_K_M.gguf', state: 'downloading', bytes: 500, size: 10_000_000_000, bytesPerSec: 1000, error: null }]);
+  // Same state with older byte count in listing: keeps live progress
+  useDownloads.getState().setItems([item({ state: 'downloading', bytes: 200 })], null);
+  expect(useDownloads.getState().live['dl1\nmodel-Q4_K_M.gguf']?.bytes).toBe(500);
+  // Different state in listing (e.g. main transitioned to done): drops stale live entry
+  useDownloads.getState().setItems([item({ state: 'done', bytes: 10_000_000_000 })], null);
+  expect(useDownloads.getState().live['dl1\nmodel-Q4_K_M.gguf']).toBeUndefined();
+});
+
 test('a failed file shows its error with the path and Retry resumes', async () => {
   const resume = vi.fn(() => Promise.resolve({ ok: true as const, data: null }));
   renderWithProviders(<App />, makeFakeApi({ downloads: queue([item({ state: 'failed', error: 'Cannot write /data/models/hub/x.incomplete' })]), downloadResume: resume }));

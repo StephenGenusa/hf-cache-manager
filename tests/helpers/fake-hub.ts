@@ -18,6 +18,8 @@ export interface FakeHubRepo {
   gated?: boolean;
   /** Paths listed as LFS files (`lfs.sha256`); the others are plain git blobs. */
   lfs?: string[];
+  /** Additional historical commits served when requested by exact commit hash (while `commit`/`files` serve `main`). */
+  revisions?: Record<string, { files: Record<string, Uint8Array>; lfs?: string[] }>;
   /**
    * Sizes the API lists instead of the bytes' own (the README screenshots: a header served, a 17 GB file listed).
    * Look-up and range reads only: a download of such a file fails verification.
@@ -135,9 +137,14 @@ export async function startFakeHub(repos: FakeHubRepo[], opts: FakeHubOptions = 
         return void res.end();
       }
       const rev = segs.slice(5).join('/');
-      if (rev !== 'main' && rev !== repo.commit) return fail(res, 404, 'RevisionNotFound');
-      const lfs = new Set(repo.lfs ?? []);
-      const siblings = Object.entries(repo.files).map(([rfilename, content]) => {
+      const revEntry = rev === 'main' || rev === repo.commit
+        ? { commit: repo.commit, files: repo.files, lfs: repo.lfs ?? [] }
+        : repo.revisions?.[rev] !== undefined
+          ? { commit: rev, files: repo.revisions[rev]!.files, lfs: repo.revisions[rev]!.lfs ?? repo.lfs ?? [] }
+          : null;
+      if (revEntry === null) return fail(res, 404, 'RevisionNotFound');
+      const lfs = new Set(revEntry.lfs);
+      const siblings = Object.entries(revEntry.files).map(([rfilename, content]) => {
         const size = repo.listedSizes?.[rfilename] ?? content.length;
         return lfs.has(rfilename)
           ? { rfilename, size, blobId: gitBlobId(lfsPointer(content)),
@@ -145,7 +152,7 @@ export async function startFakeHub(repos: FakeHubRepo[], opts: FakeHubOptions = 
           : { rfilename, size, blobId: gitBlobId(content) };
       });
       const body = JSON.stringify({
-        id: repo.repoId, sha: repo.commit, private: false, gated: repo.gated ? 'manual' : false,
+        id: repo.repoId, sha: revEntry.commit, private: false, gated: repo.gated ? 'manual' : false,
         lastModified: '2026-10-01T00:00:00.000Z', siblings,
       });
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -159,13 +166,18 @@ export async function startFakeHub(repos: FakeHubRepo[], opts: FakeHubOptions = 
     if (!repo) return fail(res, 404, 'RepositoryNotFound');
     const rev = segs[at + 3] ?? '';
     const file = segs.slice(at + 4).join('/');
-    if (rev !== 'main' && rev !== repo.commit) return fail(res, 404, 'RevisionNotFound');
-    if (!Object.hasOwn(repo.files, file)) return fail(res, 404, 'EntryNotFound');
+    const revEntry = rev === 'main' || rev === repo.commit
+      ? { commit: repo.commit, files: repo.files }
+      : repo.revisions?.[rev] !== undefined
+        ? { commit: rev, files: repo.revisions[rev]!.files }
+        : null;
+    if (revEntry === null) return fail(res, 404, 'RevisionNotFound');
+    if (!Object.hasOwn(revEntry.files, file)) return fail(res, 404, 'EntryNotFound');
     if (failing(file)) return fail(res, 503);
     if (repo.gated && !req.headers.authorization) return fail(res, 401, 'GatedRepo');
     res.writeHead(302, {
-      Location: `${cdnOrigin}/cdn/${API_KIND[type]}/${repo.repoId}/${repo.commit}/${encodePath(file)}`,
-      'X-Repo-Commit': repo.commit,
+      Location: `${cdnOrigin}/cdn/${API_KIND[type]}/${repo.repoId}/${revEntry.commit}/${encodePath(file)}`,
+      'X-Repo-Commit': revEntry.commit,
     });
     res.end();
   });
@@ -177,8 +189,10 @@ export async function startFakeHub(repos: FakeHubRepo[], opts: FakeHubOptions = 
     const type = KIND_TYPE[segs[1] ?? ''];
     const repo = type ? find(type, segs[2], segs[3]) : undefined;
     const file = segs.slice(5).join('/');
-    if (!repo || segs[4] !== repo.commit || !Object.hasOwn(repo.files, file)) return fail(res, 404);
-    let content = repo.files[file]!;
+    const files = repo === undefined ? undefined
+      : segs[4] === repo.commit ? repo.files : repo.revisions?.[segs[4] ?? '']?.files;
+    if (!repo || !files || !Object.hasOwn(files, file)) return fail(res, 404);
+    let content = files[file]!;
     if (opts.corrupt?.includes(file)) {
       content = content.length === 0 ? new Uint8Array([0]) : Uint8Array.from(content);
       content[0] = content[0]! ^ 0xff;

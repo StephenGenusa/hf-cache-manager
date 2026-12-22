@@ -1183,3 +1183,116 @@ describe('committed files must still be there before the ref moves', () => {
     expect(Buffer.from(await readFile(snap(w, 'config.json'))).equals(other)).toBe(true);   // left as it is
   });
 });
+
+describe('regressions: large unchanged links, duplicate commit pass, 0-byte files, own partial vs stale lock', () => {
+  test('large unchanged links (> unchangedHashLimitBytes) are checked by existence + size without reading their bytes; size mismatch still fails', async () => {
+    const spec: FixtureSpec = { repos: [{ id: 'org/name', snapshots: [{ commit: OLD, files: [
+      { path: 'w/model.gguf', blob: { key: 'w', content: Buffer.from(W), etag: 'sha256', storage: 'store' } },
+    ] }] }] };
+    const w = await world({ spec });
+    const payload = join(w.fx.hubRoot, 'blobs', w.fx.xetHash('w').slice(0, 2), w.fx.xetHash('w'));
+    const opened: string[] = [];
+    const spyFs: FsLike = {
+      ...w.fx.fs,
+      open: async (p, flags) => {
+        if (p === payload) opened.push(flags);
+        return w.fx.fs.open(p, flags);
+      },
+    };
+    const e = w.engine({ fsLike: spyFs, unchangedHashLimitBytes: 1024 });
+    const links = [{ path: 'w/model.gguf', etag: EW, size: W.length }];
+    await e.start(await w.item(['config.json'], 'main', links));
+    await e.whenIdle();
+    expect(fileOf(e, 'config.json')).toMatchObject({ state: 'done', error: null });
+    expect(opened).toEqual([]);   // the large cached weight was never opened/hashed
+    expect(await readlink(snap(w, 'w/model.gguf'))).toBe(`../../../blobs/${EW}`);
+    expect(await readFile(join(w.folder, 'refs', 'main'), 'utf8')).toBe(C);
+
+    // Wrong size on a large unchanged link is still caught and refuses to link or move the ref
+    const w2 = await world({ spec });
+    const e2 = w2.engine({ unchangedHashLimitBytes: 1024 });
+    const badLinks = [{ path: 'w/model.gguf', etag: EW, size: W.length + 1 }];
+    await e2.start(await w2.item(['config.json'], 'main', badLinks));
+    await e2.whenIdle();
+    expect(fileOf(e2, 'config.json').state).toBe('failed');
+    expect(fileOf(e2, 'config.json').error).toContain(MSG.cachedMismatch);
+    expect(await exists(snap(w2, 'w/model.gguf'))).toBe(false);
+    expect(await readFile(join(w2.folder, 'refs', 'main'), 'utf8')).toBe(OLD);
+  });
+
+  test('pause + resume while a file is committing does not run a second pass once the first finishes as done', async () => {
+    const w = await world();
+    let engine: DownloadEngine | null = null;
+    let id = '';
+    let lockAcquires = 0;
+    const real = new AppLock(w.lockDir);
+    const lock = {
+      acquire: async (now: number) => {
+        lockAcquires += 1;
+        await real.acquire(now);
+      },
+      release: () => real.release(),
+    } as unknown as AppLock;
+    let triggered = false;
+    const fsLike: FsLike = {
+      ...w.fx.fs,
+      rename: async (a, b) => {
+        if (!triggered && a.endsWith('.incomplete')) {
+          triggered = true;
+          engine!.pause(id);
+          await engine!.resume(id);   // queues a chained run behind the active commit
+        }
+        return w.fx.fs.rename(a, b);
+      },
+    };
+    engine = w.engine({ fsLike, lock });
+    const item = await w.item(['config.json']);
+    id = item.id;
+    await engine.start(item);
+    await engine.whenIdle();
+    expect(fileOf(engine, 'config.json')).toMatchObject({ state: 'done', bytes: J.length, error: null });
+    expect(lockAcquires).toBe(1);   // committed once; the chained run saw state === 'done' and exited
+  });
+
+  test('an already-present verified blob sets bytes to size instead of staying at 0 B', async () => {
+    const w = await world();
+    await mkdir(blobs(w), { recursive: true });
+    await writeFile(join(blobs(w), EJ), J);
+    const e = w.engine();
+    await e.start(await w.item(['config.json']));
+    await e.whenIdle();
+    expect(fileOf(e, 'config.json')).toMatchObject({ state: 'done', bytes: J.length, error: null });
+  });
+
+  test('a 0-byte file downloads, verifies and commits cleanly', async () => {
+    const EMPTY = new Uint8Array(0);
+    const w = await world({ repos: [{ repoId: 'org/name', commit: C, lfs: [], files: { 'empty.txt': EMPTY } }] });
+    const e = w.engine();
+    await e.start(await w.item(['empty.txt']));
+    await e.whenIdle();
+    expect(fileOf(e, 'empty.txt')).toMatchObject({ state: 'done', bytes: 0, error: null });
+    expect(await readlink(snap(w, 'empty.txt'))).toBe(`../../blobs/${gitBlobId(EMPTY)}`);
+    expect((await stat(join(blobs(w), gitBlobId(EMPTY)))).size).toBe(0);
+  });
+
+  test('pausing and resuming this engine\'s own partial file does not wait on a stale huggingface_hub .locks file', async () => {
+    const w = await world({ hub: { slowBytesPerSec: 200_000 } });
+    // huggingface_hub leaves .locks/<repo>/<etag>.lock permanently on disk
+    const lock = join(w.fx.hubRoot, '.locks', 'models--org--name', `${EW}.lock`);
+    await mkdir(dirname(lock), { recursive: true });
+    await writeFile(lock, '');
+    const e = w.engine();
+    const item = await w.item(['w/model.gguf']);
+    await e.start(item);
+    const inc = join(blobs(w), `${EW}.incomplete`);
+    await vi.waitFor(async () => expect((await stat(inc)).size).toBeGreaterThan(0), { timeout: 5000 });
+    e.pause(item.id);
+    await e.whenIdle();
+    expect(fileOf(e, 'w/model.gguf').state).toBe('paused');
+    // Resume immediately (within 10 min): must NOT enter waiting-other for its own .incomplete
+    await e.resume(item.id);
+    await e.whenIdle();
+    expect(fileOf(e, 'w/model.gguf').state).toBe('done');
+    expect(w.events.some((x) => x.state === 'waiting-other')).toBe(false);
+  });
+});
