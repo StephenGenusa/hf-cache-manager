@@ -1,11 +1,13 @@
 import { useDeletionBlock } from '../lib/deletion-block';
 import { Loader2 } from 'lucide-react';
 import type { MissingAssetsTarget } from '../../shared/api';
+import { TAG_LABEL, tagTier } from '../../shared/tags';
 import { useAdvice, useRepoDetail } from '../lib/queries';
 import { useRepoUpdate, useUpdateCheck, type RepoUpdateState } from '../lib/use-update-check';
 import { useSelection } from '../state/selection';
 import { AdviceBasis } from './AdviceBasis';
 import { AdviceCell } from './AdviceCell';
+import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { GroupsTable } from './GroupsTable';
 import { NameParts } from './NameParts';
@@ -78,6 +80,11 @@ export function RepoDetail({ repoId, onDeleteWholeRepo, onOpenSettings, onOpenIn
             {d.revisionShort !== null ? `revision main (${d.revisionShort})` : 'no revision'}
             {d.downloadedAtMs !== null && ` · downloaded ${isoDate(d.downloadedAtMs)}`}
           </p>
+          {d.tags.length > 0 && (
+            <div data-testid="repo-detail-tags" className="mt-1.5 flex flex-wrap gap-1">
+              {d.tags.map((t) => <Badge key={t} tone={tagTier(t)}>{TAG_LABEL[t]}</Badge>)}
+            </div>
+          )}
         </div>
         <Button data-testid="btn-delete-repo" variant="destructive" disabled={block.blocked} onClick={() => onDeleteWholeRepo(d.repoId)}>
           Delete entire repo…

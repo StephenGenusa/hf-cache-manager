@@ -174,7 +174,7 @@ export function DownloadMode({ initialLookup = null }: { initialLookup?: string 
   return (
     <>
       <div className="flex min-h-0 flex-1">
-        <aside data-testid="left-pane" className="flex w-[270px] shrink-0 flex-col border-r border-border">
+        <aside data-testid="left-pane" className="flex w-[340px] shrink-0 flex-col border-r border-border">
           <HubInput value={input} onChange={setInput} onLookup={(t) => void doLookup(t)} />
           <Button data-testid="btn-load-usb" className="mx-2.5 mb-1.5 self-start" variant={driveOpen ? 'tonal' : 'default'} aria-pressed={driveOpen} onClick={() => setDriveOpen((v) => !v)}>
             Load from USB…

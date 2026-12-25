@@ -106,8 +106,8 @@ export function createMainWindow(opts: MainWindowOptions, deps: WindowDeps = {})
   const devUrl = resolveRendererUrl(opts.rendererUrl, opts.isPackaged);
   const win = new Ctor({
     title: windowTitle(opts.appVersion),
-    width: 1100,
-    height: 760,
+    width: 1380,
+    height: 880,
     minWidth: 960,
     minHeight: 600,
     backgroundColor: '#0f1115',

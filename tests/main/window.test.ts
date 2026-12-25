@@ -162,7 +162,7 @@ test('windowTitle includes the version when given, else plain app name', () => {
 test('createMainWindow (packaged): file load, prod CSP header, hidden until ready, size, title, hardened', () => {
   const f = makeFakeWindow();
   createMainWindow({ ...winOpts, rendererUrl: 'http://localhost:5173', isPackaged: true, appVersion: '1.2.1' }, { BrowserWindow: f.Ctor });
-  expect(f.log.options).toMatchObject({ title: 'HF Cache Manager v1.2.1', backgroundColor: '#0f1115', minWidth: 960, minHeight: 600, show: false, webPreferences: webPreferencesFor(winOpts.preloadPath) });
+  expect(f.log.options).toMatchObject({ title: 'HF Cache Manager v1.2.1', width: 1380, height: 880, backgroundColor: '#0f1115', minWidth: 960, minHeight: 600, show: false, webPreferences: webPreferencesFor(winOpts.preloadPath) });
   const titleEv = { preventDefault: vi.fn() };
   f.log.on.get('page-title-updated')?.(titleEv);
   expect(titleEv.preventDefault).toHaveBeenCalledTimes(1);

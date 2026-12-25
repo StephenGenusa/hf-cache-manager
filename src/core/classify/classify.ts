@@ -4,6 +4,7 @@ import type { Group, GroupKind, OrphanBlob, Repo, RepoKind, RepoView, SnapshotFi
 import { diffusionSignal, loraTagged, type DiffusionSignal } from './diffusion-signal';
 import { isHex40Blob, targetOf } from './target';
 import { ggufStem, hasMtpToken, isDraft, isGguf, isMmproj, isShard, quantLabel, shardInfo } from './gguf-names';
+import { detectTags } from './tags';
 
 /** Reads a text file (following links). Returns null on any error or when larger than 1 MiB. */
 export type ReadText = (absPath: string) => string | null;
@@ -366,6 +367,7 @@ function sortGroups(groups: Group[]): Group[] {
 
 export function classifyRepo(repo: Repo, readText: ReadText = defaultReadText): RepoView {
   const kinds = detectKinds(repo, readText);
+  const tags = detectTags(repo, kinds, readText);
   const orphans = orphanBlobsOf(repo);
   // Every repo blob once (linked, shared or orphaned, LFS or named by a git id; dangling counts 0), plus plain snapshot
   // files once by dev:ino.
@@ -384,6 +386,7 @@ export function classifyRepo(repo: Repo, readText: ReadText = defaultReadText): 
     repoId: repo.id,
     type: repo.type,
     kinds,
+    tags,
     groups: sortGroups(buildGroups(repo, kinds, readText, orphans)),
     apparentBytes,
     partialDownloads: repo.incomplete.length,

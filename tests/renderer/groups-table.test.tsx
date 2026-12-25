@@ -117,8 +117,20 @@ test('header shows repo id, kind, revision, date; Delete entire repo… calls ba
   expect(header).toHaveTextContent('GGUF quant collection');
   expect(header).toHaveTextContent('revision main (a3f9c1e)');
   expect(header).toHaveTextContent('2026-09-02');
+  expect(screen.queryByTestId('repo-detail-tags')).toBeNull();
   await user.click(screen.getByTestId('btn-delete-repo'));
   expect(onDelete).toHaveBeenCalledWith('unsloth/Qwen3.6-27B-GGUF');
+});
+
+test('header renders detected 3-tier tags as badges', async () => {
+  const tagged: RepoDetailDTO = { ...QWEN_DETAIL, tags: ['vision', 'text', 'reasoning', 'mlx'] };
+  renderWithProviders(<RepoDetail repoId={QWEN_DETAIL.repoId} onDeleteWholeRepo={vi.fn()} />, detailApi(tagged));
+  await screen.findAllByTestId('group-row');
+  const tagsEl = screen.getByTestId('repo-detail-tags');
+  expect(tagsEl).toHaveTextContent('Vision');
+  expect(tagsEl).toHaveTextContent('Text / Chat');
+  expect(tagsEl).toHaveTextContent('Reasoning');
+  expect(tagsEl).toHaveTextContent('MLX');
 });
 
 test('columns: label tags, files, used by, reclaimable with the apparent size in a tooltip', async () => {

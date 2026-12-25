@@ -16,7 +16,7 @@ const ids = () => screen.getAllByTestId('repo-row').map((r) => r.getAttribute('d
 
 function manyRepos(n: number): RepoSummaryDTO[] {
   return Array.from({ length: n }, (_, i) => ({
-    repoId: `org/model-${String(i).padStart(5, '0')}`, type: 'model' as const, kinds: ['gguf' as const], badge: 'GGUF · 1 quant',
+    repoId: `org/model-${String(i).padStart(5, '0')}`, type: 'model' as const, kinds: ['gguf' as const], tags: [], badge: 'GGUF · 1 quant',
     apparentBytes: 1_000_000 + i, lastModifiedMs: i, usage: { lmstudio: 0, ollama: 0 }, partialDownloads: 0, orphanBlobs: 0, hasModelCard: true, ambiguous: false,
   }));
 }
@@ -256,4 +256,60 @@ test('scan error: Sync is disabled too', async () => {
   renderWithProviders(<TopBar onSync={vi.fn()} />, libApi({ scanError: 'EACCES' }));
   expect(await screen.findByTestId('sync-disabled-reason')).toHaveTextContent('Cache could not be read');
   expect(screen.getByTestId('btn-sync')).toBeDisabled();
+});
+
+test('3-tier filter chips render only present tags, filter across tiers and Clear resets them', async () => {
+  const user = userEvent.setup();
+  const repos: RepoSummaryDTO[] = [
+    { ...LIBRARY.repos[0]!, tags: ['vision', 'text', 'reasoning'] },
+    { ...LIBRARY.repos[1]!, tags: ['image-gen'] },
+    { ...LIBRARY.repos[2]!, tags: ['text', 'code', 'mlx'] },
+    { ...LIBRARY.repos[3]!, tags: ['vision', 'text'] },
+    { ...LIBRARY.repos[4]!, tags: ['embedding', 'onnx'] },
+  ];
+  renderWithProviders(<RepoList activeRepoId={null} onActivate={vi.fn()} />, libApi({ repos }));
+  await screen.findAllByTestId('repo-row');
+
+  // Tier sections render only tags present in the library
+  const formatTier = screen.getByTestId('filter-tier-format');
+  const capTier = screen.getByTestId('filter-tier-capability');
+  const specTier = screen.getByTestId('filter-tier-specialty');
+  expect(within(formatTier).getByRole('button', { name: 'MLX' })).toBeVisible();
+  expect(within(formatTier).getByRole('button', { name: 'ONNX' })).toBeVisible();
+  expect(within(formatTier).queryByRole('button', { name: 'AWQ' })).toBeNull();
+  expect(within(capTier).getByRole('button', { name: 'Vision' })).toBeVisible();
+  expect(within(capTier).getByRole('button', { name: 'Embedding' })).toBeVisible();
+  expect(within(capTier).queryByRole('button', { name: 'Audio / Speech' })).toBeNull();
+  expect(within(specTier).getByRole('button', { name: 'Reasoning' })).toBeVisible();
+  expect(within(specTier).getByRole('button', { name: 'Code' })).toBeVisible();
+  expect(within(specTier).queryByRole('button', { name: '3D' })).toBeNull();
+
+  // Capability + Specialty combine with AND
+  await user.click(within(capTier).getByRole('button', { name: 'Vision' }));
+  expect(ids()).toEqual(['unsloth/Qwen3.6-27B-GGUF', 'bartowski/gemma-4-31b-it-GGUF']);
+  await user.click(within(specTier).getByRole('button', { name: 'Reasoning' }));
+  expect(ids()).toEqual(['unsloth/Qwen3.6-27B-GGUF']);
+
+  // Clear resets active tag filters
+  await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+  expect(ids()).toHaveLength(5);
+
+  // Format tier unions RepoKind and Tier-3 FormatTag
+  await user.click(within(formatTier).getByRole('button', { name: 'MLX' }));
+  expect(ids()).toEqual(['Qwen/Qwen3-32B']);
+  await user.click(within(formatTier).getByRole('button', { name: 'Diffusers' }));
+  expect(ids()).toEqual(['Qwen/Qwen3-32B', 'black-forest-labs/FLUX.1-dev']);
+
+  // Repo rows show tag badges
+  const qwenRow = screen.getAllByTestId('repo-row').find((r) => r.getAttribute('data-repo-id') === 'Qwen/Qwen3-32B')!;
+  expect(qwenRow).toHaveTextContent('Code');
+  expect(qwenRow).toHaveTextContent('MLX');
+});
+
+test('capability and specialty filter tiers are omitted when no repo has tags', async () => {
+  const repos = LIBRARY.repos.map((r) => ({ ...r, tags: [] }));
+  renderWithProviders(<RepoList activeRepoId={null} onActivate={vi.fn()} />, libApi({ repos }));
+  await screen.findAllByTestId('repo-row');
+  expect(screen.queryByTestId('filter-tier-capability')).toBeNull();
+  expect(screen.queryByTestId('filter-tier-specialty')).toBeNull();
 });

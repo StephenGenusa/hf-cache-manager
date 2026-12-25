@@ -73,7 +73,7 @@ const maxOr = (xs: number[], fallback: number): number => (xs.length === 0 ? fal
 export function toRepoSummary(repo: Repo, view: RepoView, usage: UsageIndex, ambiguous = false): RepoSummaryDTO {
   const u = usedBy(Object.keys(repo.blobs), usage);
   return {
-    repoId: repo.id, type: repo.type, kinds: [...view.kinds], badge: badgeFor(view), apparentBytes: view.apparentBytes,
+    repoId: repo.id, type: repo.type, kinds: [...view.kinds], tags: [...view.tags], badge: badgeFor(view), apparentBytes: view.apparentBytes,
     lastModifiedMs: maxOr([...repo.files.map((f) => f.facts.mtimeMs), ...Object.values(repo.blobs).map((b) => b.facts.mtimeMs)],
       repo.folderFacts.mtimeMs),
     usage: { lmstudio: u.lmstudio.length, ollama: u.ollama.length }, partialDownloads: view.partialDownloads, orphanBlobs: view.orphanBlobs,
@@ -142,7 +142,7 @@ export function toRepoDetail(model: CacheModel, repo: Repo, view: RepoView, usag
   };
   const groups = view.groups.map((g) => toGroup(model, repo, g, usage, now));
   return {
-    repoId: repo.id, type: repo.type, kinds: [...view.kinds], kindLabel: badgeFor(view),
+    repoId: repo.id, type: repo.type, kinds: [...view.kinds], tags: [...view.tags], kindLabel: badgeFor(view),
     revisionShort: revision === null ? null : revision.slice(0, 7),
     downloadedAtMs: current.length === 0 ? null : maxOr(current.flatMap((f) => [f.facts.mtimeMs, ...blobMtime(f.blobEtag)]), 0),
     apparentBytes: view.apparentBytes, hasLockedGroups: groups.some((g) => g.locked), hasModelCard: view.hasModelCard, groups,

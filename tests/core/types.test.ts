@@ -1,6 +1,7 @@
 import { expectTypeOf, it } from 'vitest';
 import type {
-  Op, OpRole, ExecErrorCode, FreedReason, GroupKind, RepoKind, FileFacts, SafeRoots, DeletionPlan,
+  Op, OpRole, ExecErrorCode, FreedReason, GroupKind, RepoKind, CapabilityTag, SpecialtyTag, FormatTag, RepoTag, RepoView,
+  FileFacts, SafeRoots, DeletionPlan,
   Repo, ExecResult, ExecHooks, ViewImpactLine, ViewImpactProvider, CacheModel,
 } from '../../src/core/types';
 import { useCanaries } from '../helpers/canary';
@@ -18,6 +19,11 @@ it('unions match the contract', () => {
   expectTypeOf<FreedReason>().toEqualTypeOf<'only-link' | 'hardlink-others-remain' | 'hardlink-all-planned' | 'store-shared' | 'store-unreferenced' | 'store-uncertain' | 'link-only' | 'plain-file' | 'special-file'>();
   expectTypeOf<GroupKind>().toEqualTypeOf<'quant' | 'mmproj' | 'draft' | 'component' | 'weights' | 'tokenizer-config' | 'assets' | 'superseded' | 'orphaned' | 'root-file' | 'other'>();
   expectTypeOf<RepoKind>().toEqualTypeOf<'gguf' | 'diffusers' | 'transformers' | 'adapter' | 'single-file' | 'diffusion' | 'component' | 'dataset' | 'space' | 'unknown'>();
+  expectTypeOf<CapabilityTag>().toEqualTypeOf<'vision' | 'text' | 'embedding' | 'reranker' | 'image-gen' | 'video-gen' | 'audio'>();
+  expectTypeOf<SpecialtyTag>().toEqualTypeOf<'reasoning' | 'code' | 'ocr' | 'omni' | 'cv' | '3d' | 'tool-use'>();
+  expectTypeOf<FormatTag>().toEqualTypeOf<'mlx' | 'onnx' | 'exl' | 'awq' | 'gptq' | 'fp8' | 'nvfp4' | 'bnb'>();
+  expectTypeOf<RepoTag>().toEqualTypeOf<CapabilityTag | SpecialtyTag | FormatTag>();
+  expectTypeOf<RepoView['tags']>().toEqualTypeOf<RepoTag[]>();
 });
 it('FileFacts and SafeRoots shapes', () => {
   expectTypeOf<FileFacts>().toEqualTypeOf<{ dev: number; ino: number; size: number; mtimeMs: number; nlink: number; isSymlink: boolean; isDirectory: boolean; isFile: boolean; linkTarget?: string }>();

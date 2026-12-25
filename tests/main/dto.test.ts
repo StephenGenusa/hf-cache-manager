@@ -58,9 +58,9 @@ const viewOf = (views: RepoView[], id: string): RepoView => views.find((x) => x.
 test('badges and usage counts for the fixture library', async () => {
   const { model, views, usage } = await scanFixture(await buildAppFixture());
   const sum = (id: string) => toRepoSummary(repoOf(model, id), viewOf(views, id), usage);
-  expect(sum(Q)).toMatchObject({ repoId: Q, type: 'model', badge: 'GGUF · 4 quants', usage: { lmstudio: 3, ollama: 0 },
+  expect(sum(Q)).toMatchObject({ repoId: Q, type: 'model', badge: 'GGUF · 4 quants', tags: ['vision', 'text'], usage: { lmstudio: 3, ollama: 0 },
     apparentBytes: 12_360, partialDownloads: 0, ambiguous: false });
-  expect(sum(FLUX).badge).toBe('Diffusers pipeline');
+  expect(sum(FLUX)).toMatchObject({ badge: 'Diffusers pipeline', tags: ['image-gen'] });
   expect(sum('org/dupe').badge).toBe('Transformers');
   expect(sum('org/partial').partialDownloads).toBe(1);
   expect(sum('bartowski/tiny-GGUF')).toMatchObject({ badge: 'GGUF · 1 quant', usage: { lmstudio: 0, ollama: 0 } });
@@ -72,7 +72,7 @@ test('badges and usage counts for the fixture library', async () => {
 
 test('badgeFor covers every repo kind', () => {
   const v = (kinds: RepoView['kinds'], groups: Array<Partial<RepoView['groups'][number]>> = []): RepoView => ({
-    repoId: 'o/n', type: 'model', kinds, apparentBytes: 0, partialDownloads: 0, orphanBlobs: 0, hasModelCard: false,
+    repoId: 'o/n', type: 'model', kinds, tags: [], apparentBytes: 0, partialDownloads: 0, orphanBlobs: 0, hasModelCard: false,
     groups: groups.map((g) => ({ key: 'k', kind: 'other', label: 'l', files: [], apparentBytes: 0, locked: false, ...g })),
   });
   expect(badgeFor(v(['gguf'], [{ kind: 'quant' }, { kind: 'mmproj' }]))).toBe('GGUF · 1 quant');
@@ -97,7 +97,7 @@ test('detail: groups, reclaimable bytes, usage, shards, locks', async () => {
   const detail = (id: string) => toRepoDetail(model, repoOf(model, id), viewOf(views, id), usage);
   const d = detail(Q);
   const g = (k: string) => d.groups.find((x) => x.key === k)!;
-  expect(d).toMatchObject({ repoId: Q, type: 'model', kindLabel: 'GGUF · 4 quants', revisionShort: 'a3f9c1e', apparentBytes: 12_360,
+  expect(d).toMatchObject({ repoId: Q, type: 'model', kindLabel: 'GGUF · 4 quants', tags: ['vision', 'text'], revisionShort: 'a3f9c1e', apparentBytes: 12_360,
     hasLockedGroups: false });
   expect(d.downloadedAtMs).toBeGreaterThan(0);
   expect(g('quant:Q8_0')).toMatchObject({ reclaimableBytes: 2870, usedBy: { lmstudio: [`${Q}/Qwen3.6-27B-Q8_0.gguf`], ollama: [] },

@@ -1,9 +1,19 @@
 import type { RepoSummaryDTO } from '../../shared/api';
-import type { RepoKind } from '../../core/types';
+import type { CapabilityTag, FormatTag, RepoKind, SpecialtyTag } from '../../core/types';
 
 export type SortKey = 'size' | 'name' | 'modified' | 'kind';
 export interface FilterOptions {
-  query: string; sort: SortKey; kinds: RepoKind[]; lmstudio: boolean; ollama: boolean; partial: boolean; orphaned: boolean; missingCard?: boolean;
+  query: string;
+  sort: SortKey;
+  kinds: RepoKind[];
+  formats?: FormatTag[];
+  capabilities?: CapabilityTag[];
+  specialties?: SpecialtyTag[];
+  lmstudio: boolean;
+  ollama: boolean;
+  partial: boolean;
+  orphaned: boolean;
+  missingCard?: boolean;
 }
 
 /** The order of the `RepoKind` union, used by the "kind" sort. */
@@ -17,12 +27,21 @@ const kindRank = (r: RepoSummaryDTO): number => {
   return i === -1 ? KIND_ORDER.length : i;
 };
 
-/** Filters (all conditions AND) then sorts a copy. Ties always break by repo id so the order is stable. */
+/**
+ * Filters (OR within each tier, AND across tiers and status flags) then sorts a copy.
+ * Format tier unions `kinds` and Tier-3 `formats`. Ties always break by repo id so the order is stable.
+ */
 export function filterSortRepos(repos: RepoSummaryDTO[], o: FilterOptions): RepoSummaryDTO[] {
   const q = o.query.trim().toLowerCase();
+  const formats = o.formats ?? [];
+  const capabilities = o.capabilities ?? [];
+  const specialties = o.specialties ?? [];
+  const hasFormatFilter = o.kinds.length > 0 || formats.length > 0;
   const kept = repos.filter((r) =>
     (q === '' || r.repoId.toLowerCase().includes(q))
-    && (o.kinds.length === 0 || r.kinds.some((k) => o.kinds.includes(k)))
+    && (!hasFormatFilter || r.kinds.some((k) => o.kinds.includes(k)) || r.tags.some((t) => formats.includes(t as FormatTag)))
+    && (capabilities.length === 0 || r.tags.some((t) => capabilities.includes(t as CapabilityTag)))
+    && (specialties.length === 0 || r.tags.some((t) => specialties.includes(t as SpecialtyTag)))
     && (!o.lmstudio || r.usage.lmstudio > 0)
     && (!o.ollama || r.usage.ollama > 0)
     && (!o.partial || r.partialDownloads > 0)

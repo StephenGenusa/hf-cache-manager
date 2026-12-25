@@ -1,8 +1,9 @@
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { Search } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { RepoKind } from '../../core/types';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { CapabilityTag, FormatTag, RepoKind, RepoTag, SpecialtyTag } from '../../core/types';
 import type { MissingAssetsTarget, RepoSummaryDTO } from '../../shared/api';
+import { CAPABILITY_TAGS, FORMAT_TAGS, SPECIALTY_TAGS, TAG_LABEL, tagTier, type TagTier } from '../../shared/tags';
 import { hubMissingText, scanErrorText } from '../lib/deletion-block';
 import { formatBytes } from '../lib/format';
 import { useLibrary } from '../lib/queries';
@@ -21,7 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 export const ROW_HEIGHT = 52;
 const OVERSCAN = 8;
 /** jsdom / initial-layout fallback: used only while the scroller's measured height is 0 (jsdom never has layout), so the first paint is not empty. */
-const FALLBACK_RECT = { width: 270, height: 600 };
+const FALLBACK_RECT = { width: 340, height: 680 };
 const KIND_LABEL: Record<RepoKind, string> = {
   gguf: 'GGUF', diffusers: 'Diffusers', transformers: 'Transformers', adapter: 'Adapter', 'single-file': 'Single file', diffusion: 'Diffusion',
   component: 'Component', dataset: 'Dataset', space: 'Space', unknown: 'Unknown',
@@ -31,6 +32,12 @@ const SORT_LABEL: Record<SortKey, string> = { size: 'Size', name: 'Name', modifi
 const badgeTone = (r: RepoSummaryDTO) => (r.kinds[0] === 'gguf' ? 'gguf' : r.kinds[0] === 'diffusers' || r.kinds[0] === 'diffusion' ? 'diffusers' : r.kinds[0] === 'transformers' ? 'safetensors' : 'neutral');
 const repos0Type = (repos: RepoSummaryDTO[], id: string | null): string | null => repos.find((r) => r.repoId === id)?.type ?? null;
 const rowKey = (r: RepoSummaryDTO) => `${r.type}:${r.repoId}`;
+
+/** Up to 3 highest-signal tags for a repo row: skips redundant `text` when another capability, specialty or format tag is present. */
+function rowTags(tags: readonly RepoTag[]): RepoTag[] {
+  const nonText = tags.filter((t) => t !== 'text');
+  return nonText.length > 0 ? nonText.slice(0, 3) : tags.slice(0, 1);
+}
 
 export interface RepoListProps {
   activeRepoId: string | null;
@@ -44,14 +51,33 @@ export interface RepoListProps {
   onPullMissingAssets?(targets: MissingAssetsTarget[]): void;
 }
 
-function Chip({ on, onClick, children }: { on: boolean; onClick(): void; children: string }) {
+const CHIP_ACTIVE: Record<'default' | TagTier, string> = {
+  default: 'border-primary bg-primary/25 text-foreground',
+  capability: 'border-sky-500/70 bg-sky-500/20 text-foreground',
+  specialty: 'border-violet-500/70 bg-violet-500/20 text-foreground',
+  format: 'border-teal-500/70 bg-teal-500/20 text-foreground',
+};
+
+function Chip({ on, onClick, tone = 'default', children }: { on: boolean; onClick(): void; tone?: 'default' | TagTier; children: string }) {
   return (
     <button
       type="button" aria-pressed={on} onClick={onClick}
-      className={cn('cursor-pointer rounded-full border px-2 py-px text-[11px]', on ? 'border-primary bg-primary/25 text-foreground' : 'border-border text-muted-foreground hover:bg-accent')}
+      className={cn(
+        'cursor-pointer rounded-full border px-2 py-px text-[11px]',
+        on ? CHIP_ACTIVE[tone] : 'border-border text-muted-foreground hover:bg-accent',
+      )}
     >
       {children}
     </button>
+  );
+}
+
+function FilterTier({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
+  return (
+    <div data-testid={testId} className="space-y-1">
+      <div className="text-[10px] font-medium tracking-wide text-muted-foreground/80 uppercase">{label}</div>
+      <div className="flex flex-wrap gap-1">{children}</div>
+    </div>
   );
 }
 
@@ -61,6 +87,9 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('size');
   const [kinds, setKinds] = useState<RepoKind[]>([]);
+  const [formats, setFormats] = useState<FormatTag[]>([]);
+  const [capabilities, setCapabilities] = useState<CapabilityTag[]>([]);
+  const [specialties, setSpecialties] = useState<SpecialtyTag[]>([]);
   const [lmstudio, setLm] = useState(false);
   const [ollama, setOllama] = useState(false);
   const [partial, setPartial] = useState(false);
@@ -81,13 +110,36 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
   const isActive = (r: RepoSummaryDTO) => !heldActive && r.repoId === activeRepoId && r.type === activeType;
 
   const repos = useMemo(
-    () => filterSortRepos((lib?.repos ?? []).filter((r) => !updatesOnly || updates.has(rowKey(r))), { query, sort, kinds, lmstudio, ollama, partial, orphaned, missingCard }),
-    [lib, query, sort, kinds, lmstudio, ollama, partial, orphaned, missingCard, updatesOnly, updates],
+    () => filterSortRepos(
+      (lib?.repos ?? []).filter((r) => !updatesOnly || updates.has(rowKey(r))),
+      { query, sort, kinds, formats, capabilities, specialties, lmstudio, ollama, partial, orphaned, missingCard },
+    ),
+    [lib, query, sort, kinds, formats, capabilities, specialties, lmstudio, ollama, partial, orphaned, missingCard, updatesOnly, updates],
   );
   const presentKinds = useMemo(() => {
     const seen = new Set<RepoKind>((lib?.repos ?? []).flatMap((r) => r.kinds));
     return KIND_ORDER.filter((k) => seen.has(k));
   }, [lib]);
+  const presentTags = useMemo(() => new Set<RepoTag>((lib?.repos ?? []).flatMap((r) => r.tags)), [lib]);
+  const presentFormats = useMemo(() => FORMAT_TAGS.filter((t) => presentTags.has(t)), [presentTags]);
+  const presentCapabilities = useMemo(() => CAPABILITY_TAGS.filter((t) => presentTags.has(t)), [presentTags]);
+  const presentSpecialties = useMemo(() => SPECIALTY_TAGS.filter((t) => presentTags.has(t)), [presentTags]);
+
+  const hasActiveFilter = query.trim() !== '' || kinds.length > 0 || formats.length > 0 || capabilities.length > 0
+    || specialties.length > 0 || lmstudio || ollama || partial || orphaned || missingCard || updatesOnly;
+  const clearFilters = () => {
+    setQuery('');
+    setKinds([]);
+    setFormats([]);
+    setCapabilities([]);
+    setSpecialties([]);
+    setLm(false);
+    setOllama(false);
+    setPartial(false);
+    setOrphaned(false);
+    setMissingCard(false);
+    setUpdatesOnly(false);
+  };
 
   const virtualizer = useVirtualizer({
     count: repos.length, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_HEIGHT, overscan: OVERSCAN,
@@ -117,6 +169,9 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
   }, []);
 
   const toggleKind = (k: RepoKind) => setKinds((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
+  const toggleFormat = (t: FormatTag) => setFormats((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
+  const toggleCapability = (t: CapabilityTag) => setCapabilities((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
+  const toggleSpecialty = (t: SpecialtyTag) => setSpecialties((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
   const problem = lib === undefined ? null : !lib.hubPresent ? 'missing' : lib.scanError !== null ? 'unreadable' : null;
 
   return (
@@ -136,15 +191,40 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
             {(Object.keys(SORT_LABEL) as SortKey[]).map((k) => <SelectItem key={k} value={k}>{SORT_LABEL[k]}</SelectItem>)}
           </SelectContent>
         </Select>
+        {hasActiveFilter && (
+          <button
+            type="button" onClick={clearFilters} aria-label="Clear filters"
+            className="cursor-pointer rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            Clear
+          </button>
+        )}
       </div>
-      <div className="mx-2.5 mb-2 flex flex-wrap gap-1">
-        {presentKinds.map((k) => <Chip key={k} on={kinds.includes(k)} onClick={() => toggleKind(k)}>{KIND_LABEL[k]}</Chip>)}
-        <Chip on={lmstudio} onClick={() => setLm((v) => !v)}>LM Studio</Chip>
-        <Chip on={ollama} onClick={() => setOllama((v) => !v)}>Ollama</Chip>
-        <Chip on={partial} onClick={() => setPartial((v) => !v)}>Partial downloads</Chip>
-        <Chip on={orphaned} onClick={() => setOrphaned((v) => !v)}>Orphaned blobs</Chip>
-        <Chip on={missingCard} onClick={() => setMissingCard((v) => !v)}>No model card</Chip>
-        <Chip on={updatesOnly} onClick={() => setUpdatesOnly((v) => !v)}>Updates</Chip>
+      <div className="mx-2.5 mb-2 max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+        {(presentKinds.length > 0 || presentFormats.length > 0) && (
+          <FilterTier label="Format" testId="filter-tier-format">
+            {presentKinds.map((k) => <Chip key={k} on={kinds.includes(k)} onClick={() => toggleKind(k)}>{KIND_LABEL[k]}</Chip>)}
+            {presentFormats.map((t) => <Chip key={t} tone="format" on={formats.includes(t)} onClick={() => toggleFormat(t)}>{TAG_LABEL[t]}</Chip>)}
+          </FilterTier>
+        )}
+        {presentCapabilities.length > 0 && (
+          <FilterTier label="Capability" testId="filter-tier-capability">
+            {presentCapabilities.map((t) => <Chip key={t} tone="capability" on={capabilities.includes(t)} onClick={() => toggleCapability(t)}>{TAG_LABEL[t]}</Chip>)}
+          </FilterTier>
+        )}
+        {presentSpecialties.length > 0 && (
+          <FilterTier label="Specialty" testId="filter-tier-specialty">
+            {presentSpecialties.map((t) => <Chip key={t} tone="specialty" on={specialties.includes(t)} onClick={() => toggleSpecialty(t)}>{TAG_LABEL[t]}</Chip>)}
+          </FilterTier>
+        )}
+        <FilterTier label="Status" testId="filter-tier-status">
+          <Chip on={lmstudio} onClick={() => setLm((v) => !v)}>LM Studio</Chip>
+          <Chip on={ollama} onClick={() => setOllama((v) => !v)}>Ollama</Chip>
+          <Chip on={partial} onClick={() => setPartial((v) => !v)}>Partial downloads</Chip>
+          <Chip on={orphaned} onClick={() => setOrphaned((v) => !v)}>Orphaned blobs</Chip>
+          <Chip on={missingCard} onClick={() => setMissingCard((v) => !v)}>No model card</Chip>
+          <Chip on={updatesOnly} onClick={() => setUpdatesOnly((v) => !v)}>Updates</Chip>
+        </FilterTier>
       </div>
       <UpdateCheckBar check={check} />
       {missingCard && (
@@ -197,6 +277,7 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
                     <span className="truncate text-[13px] text-foreground">{r.repoId}</span>
                     <span className="flex items-center gap-1 overflow-hidden">
                       <Badge tone={badgeTone(r)}>{r.badge}</Badge>
+                      {rowTags(r.tags).map((t) => <Badge key={t} tone={tagTier(t)}>{TAG_LABEL[t]}</Badge>)}
                       {r.usage.lmstudio > 0 && <Badge>LM Studio</Badge>}
                       {r.usage.ollama > 0 && <Badge>Ollama</Badge>}
                       {r.partialDownloads > 0 && <Badge tone="warning">partial</Badge>}
@@ -207,7 +288,7 @@ export function RepoList({ activeRepoId, onActivate, onOpenHeld, heldActive = fa
                         <Badge data-testid="update-badge" tone="warning" title={`${updates.get(rowKey(r))} ${updates.get(rowKey(r)) === 1 ? 'file has' : 'files have'} a newer version on the Hub`}>update</Badge>
                       )}
                       {r.ambiguous && <Badge tone="danger" title="Another repo of a different type has this id">shared id</Badge>}
-                      <span className="ml-auto text-xs text-muted-foreground">{formatBytes(r.apparentBytes)}</span>
+                      <span className="ml-auto shrink-0 text-xs text-muted-foreground">{formatBytes(r.apparentBytes)}</span>
                     </span>
                   </button>
                 </RepoMenu>

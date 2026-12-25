@@ -4,7 +4,7 @@ import type { AdviceSettings, GpuKind, MachineProfile } from '../core/advice/pro
 import type { HubRepoType } from './hub-input';
 import type { Tool } from './knowledge/rules';
 import type {
-  DeleteMode, ExecErrorCode, FreedReason, GroupKind, Op, RepoKind, RepoType, Selection, ViewImpactLine, ViewName,
+  DeleteMode, ExecErrorCode, FreedReason, GroupKind, Op, RepoKind, RepoTag, RepoType, Selection, ViewImpactLine, ViewName,
 } from '../core/types';
 
 export type ApiErrorCode =
@@ -27,7 +27,7 @@ export const SCAN_PHASES = ['scan', 'classify', 'usage', 'done', 'error'] as con
 export interface ScanProgressDTO { phase: (typeof SCAN_PHASES)[number]; done: number; total: number; message?: string }
 export interface UsageCountsDTO { lmstudio: number; ollama: number }
 export interface RepoSummaryDTO {
-  repoId: string; type: RepoType; kinds: RepoKind[]; badge: string;
+  repoId: string; type: RepoType; kinds: RepoKind[]; tags: RepoTag[]; badge: string;
   apparentBytes: number; lastModifiedMs: number; usage: UsageCountsDTO; partialDownloads: number; orphanBlobs: number;
   /** Whether the current snapshot contains a README* model card. */
   hasModelCard: boolean;
@@ -55,7 +55,7 @@ export interface GroupDTO {
   warning: string | null;
 }
 export interface RepoDetailDTO {
-  repoId: string; type: RepoType; kinds: RepoKind[]; kindLabel: string;
+  repoId: string; type: RepoType; kinds: RepoKind[]; tags: RepoTag[]; kindLabel: string;
   revisionShort: string | null; downloadedAtMs: number | null; apparentBytes: number;
   hasLockedGroups: boolean; hasModelCard: boolean; groups: GroupDTO[];
 }

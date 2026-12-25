@@ -74,6 +74,20 @@ export interface CacheModel {
 export type RepoKind =
   'gguf' | 'diffusers' | 'transformers' | 'adapter' | 'single-file' | 'diffusion' | 'component' | 'dataset' | 'space' | 'unknown';
 
+/** Tier 1: core model modality / capability. */
+export type CapabilityTag =
+  'vision' | 'text' | 'embedding' | 'reranker' | 'image-gen' | 'video-gen' | 'audio';
+
+/** Tier 2: specialized task / domain sub-type. */
+export type SpecialtyTag =
+  'reasoning' | 'code' | 'ocr' | 'omni' | 'cv' | '3d' | 'tool-use';
+
+/** Tier 3: packaging / quantization format tags complementing `RepoKind`. */
+export type FormatTag =
+  'mlx' | 'onnx' | 'exl' | 'awq' | 'gptq' | 'fp8' | 'nvfp4' | 'bnb';
+
+export type RepoTag = CapabilityTag | SpecialtyTag | FormatTag;
+
 export type GroupKind =
   'quant' | 'mmproj' | 'draft' | 'component' | 'weights' | 'tokenizer-config' | 'assets' | 'superseded' | 'orphaned' | 'root-file' | 'other';
 
@@ -100,6 +114,7 @@ export interface RepoView {
   repoId: string;
   type: RepoType;
   kinds: RepoKind[];                    // primary first
+  tags: RepoTag[];                      // canonical order: capability, specialty, format
   groups: Group[];
   apparentBytes: number;                // sum of unique repo-blob payload sizes + plain files
   partialDownloads: number;             // count of .incomplete

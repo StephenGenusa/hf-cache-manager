@@ -44,3 +44,25 @@ test('does not mutate its input and ties break by repo id', () => {
   filterSortRepos(LIBRARY.repos, { ...base, sort: 'name' });
   expect(LIBRARY.repos).toEqual(copy);
 });
+
+test('3-tier tags filter by capability, specialty and format, combining OR within tier and AND across tiers', () => {
+  const tagged = LIBRARY.repos.map((r) => {
+    if (r.repoId === 'unsloth/Qwen3.6-27B-GGUF') return { ...r, tags: ['vision', 'text', 'reasoning'] as const };
+    if (r.repoId === 'black-forest-labs/FLUX.1-dev') return { ...r, tags: ['image-gen'] as const };
+    if (r.repoId === 'Qwen/Qwen3-32B') return { ...r, tags: ['text', 'code', 'mlx'] as const };
+    if (r.repoId === 'bartowski/gemma-4-31b-it-GGUF') return { ...r, tags: ['vision', 'text'] as const };
+    return { ...r, tags: ['embedding', 'onnx'] as const };
+  }).map((r) => ({ ...r, tags: [...r.tags] }));
+  const run = (o: Partial<FilterOptions>) => filterSortRepos(tagged, { ...base, ...o }).map((r) => r.repoId);
+
+  expect(run({ capabilities: ['vision'] })).toEqual(['unsloth/Qwen3.6-27B-GGUF', 'bartowski/gemma-4-31b-it-GGUF']);
+  expect(run({ capabilities: ['image-gen', 'embedding'] })).toEqual(['black-forest-labs/FLUX.1-dev', 'org/partial']);
+  expect(run({ capabilities: ['vision'], specialties: ['reasoning'] })).toEqual(['unsloth/Qwen3.6-27B-GGUF']);
+  expect(run({ specialties: ['code'] })).toEqual(['Qwen/Qwen3-32B']);
+  expect(run({ formats: ['mlx'] })).toEqual(['Qwen/Qwen3-32B']);
+  expect(run({ formats: ['mlx', 'onnx'] })).toEqual(['Qwen/Qwen3-32B', 'org/partial']);
+  // Format tier unions RepoKind chips and Tier-3 FormatTag chips (OR within Format tier)
+  expect(run({ kinds: ['diffusers'], formats: ['mlx'] })).toEqual(['Qwen/Qwen3-32B', 'black-forest-labs/FLUX.1-dev']);
+  // Cross-tier combines with AND: Format (GGUF or MLX) AND Capability (Vision)
+  expect(run({ kinds: ['gguf'], formats: ['mlx'], capabilities: ['vision'] })).toEqual(['unsloth/Qwen3.6-27B-GGUF', 'bartowski/gemma-4-31b-it-GGUF']);
+});

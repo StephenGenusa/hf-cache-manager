@@ -17,7 +17,7 @@ export const group = (key: string, kind: GroupDTO['kind'], label: string, bytes:
 });
 
 export const QWEN_DETAIL: RepoDetailDTO = {
-  repoId: 'unsloth/Qwen3.6-27B-GGUF', type: 'model', kinds: ['gguf'], kindLabel: 'GGUF quant collection',
+  repoId: 'unsloth/Qwen3.6-27B-GGUF', type: 'model', kinds: ['gguf'], tags: [], kindLabel: 'GGUF quant collection',
   revisionShort: 'a3f9c1e', downloadedAtMs: Date.UTC(2026, 8, 2), apparentBytes: 118_400_000_000, hasLockedGroups: false, hasModelCard: true,
   groups: [
     group('quant:UD-Q4_K_XL', 'quant', 'UD-Q4_K_XL', 17_600_000_000, { usedBy: { lmstudio: ['Qwen3.6'], ollama: ['qwen3.6'] } }),
@@ -30,7 +30,7 @@ export const QWEN_DETAIL: RepoDetailDTO = {
 };
 
 export const FLUX_DETAIL: RepoDetailDTO = {
-  repoId: 'black-forest-labs/FLUX.1-dev', type: 'model', kinds: ['diffusers'], kindLabel: 'Diffusers pipeline',
+  repoId: 'black-forest-labs/FLUX.1-dev', type: 'model', kinds: ['diffusers'], tags: [], kindLabel: 'Diffusers pipeline',
   revisionShort: 'b1c2d3e', downloadedAtMs: Date.UTC(2026, 7, 14), apparentBytes: 57_900_000_000, hasLockedGroups: true, hasModelCard: true,
   groups: [
     group('component:transformer/', 'component', 'transformer/', 23_800_000_000, { locked: true, fileCount: 3 }),
@@ -52,7 +52,7 @@ export const QWEN_PAIR: PlanPairDTO = {
 };
 
 const repo = (repoId: string, kinds: RepoSummaryDTO['kinds'], badge: string, bytes: number, mod: number, over: Partial<RepoSummaryDTO> = {}): RepoSummaryDTO => ({
-  repoId, type: 'model', kinds, badge, apparentBytes: bytes, lastModifiedMs: mod, usage: { lmstudio: 0, ollama: 0 },
+  repoId, type: 'model', kinds, tags: [], badge, apparentBytes: bytes, lastModifiedMs: mod, usage: { lmstudio: 0, ollama: 0 },
   partialDownloads: 0, orphanBlobs: 0, hasModelCard: true, ambiguous: false, ...over,
 });
 
