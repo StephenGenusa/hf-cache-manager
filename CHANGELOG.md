@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.2 — 2026-12-24
+
+- **3-tier model tag classification and filtering:** cached models are now tagged offline across three orthogonal tiers
+  using local files (`mmproj`, `config.json`, `model_index.json`, `modules.json`, `tokenizer_config.json`,
+  `chat_template.jinja`, `preprocessor_config.json`, `README.md` front matter, and repo-name fallbacks):
+  - **Capability:** Vision, Text / Chat, Embedding, Reranker, Image Gen, Video Gen, and Audio / Speech.
+  - **Specialty:** Reasoning, Code, OCR / Doc, Omni, Computer Vision, 3D, and Tool calling.
+  - **Format:** MLX, ONNX, EXL2/3, AWQ, GPTQ, FP8, NVFP4, and BnB alongside existing format kinds.
+- **Sidebar filter UI and badges:** the library sidebar now groups active chips by Format, Capability, Specialty, and
+  Status (hiding tiers and tags absent from your cache), adds a one-click **Clear** button, and displays color-coded
+  tag badges on repo rows and in the repo detail header.
+- **Larger default window and sidebar:** increased the default window size from `1100×760` to `1380×880` and widened
+  the left sidebar from `270px` to `340px` so tiered filters, repo names, and badges have more room.
+
 ## 1.4.1 — 2026-12-21
 
 - **Fix: download queue stalls when updating model cards or small files on large models.** Unchanged cached blobs larger
